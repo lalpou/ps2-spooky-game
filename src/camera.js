@@ -7,6 +7,8 @@ export class Camera2D {
     const { width, height } = Screen.getMode();
     this.width = width;
     this.height = height;
+    this.halfWidth = width / 2;
+    this.halfHeight = height / 2;
     this.maxScale = maxScale;
     this.padding = padding;
     /** @type {number} pixels per cell */
@@ -47,11 +49,11 @@ export class Camera2D {
   }
 
   toScreenX(wx) {
-    return Math.round((wx - this.x) * this.scale + this.width / 2);
+    return Math.round((wx - this.x) * this.scale + this.halfWidth);
   }
 
   toScreenY(wy) {
-    return Math.round((wy - this.y) * this.scale + this.height / 2);
+    return Math.round((wy - this.y) * this.scale + this.halfHeight);
   }
 
   /**

@@ -3,8 +3,12 @@
 // Every line opens, appends to and closes the file. That is slow, but the line is
 // on the USB stick before the next step runs, even if that step hangs the console.
 
-/** Set to false to stop writing debug.log. */
-export const LOG_ENABLED = true;
+/**
+ * Set to true to write debug.log and collect the match telemetry behind it. Off for
+ * normal play: every line is a file open, append and close on the USB stick, and with
+ * a line per frame after each screen change the game can't hold its frame rate.
+ */
+export const LOG_ENABLED = false;
 const LOG_FILE = "debug.log";
 /** Frames after a screen change in which every traced step is written. */
 const TRACE_FRAMES = 10;

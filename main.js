@@ -8,7 +8,7 @@ import { Label } from "./src/ui/label.js";
 import { Composition } from "./src/ui/composition.js";
 import { Grid } from "./src/ui/grid.js";
 import { loadScores, saveScore } from "./src/scores.js";
-import { startLog, log, trace, nextFrame, logError } from "./src/debuglog.js";
+import { startLog, log, trace, nextFrame, logError, LOG_ENABLED } from "./src/debuglog.js";
 
 startLog();
 
@@ -67,7 +67,7 @@ function playMusic(path) {
     console.log(`Music not found: ${path}`);
     return;
   }
-  frameEvents.push("SONG");
+  if (SHOW_SLOW_FRAMES) frameEvents.push("SONG");
   music = Sound.Stream(path);
   // Reading a WAV stream's length pauses and restarts it, so it is read once
   // here, before playing, and the song's end is timed from it.
@@ -255,6 +255,7 @@ let frameParts = {};
  * @returns {T}
  */
 function timed(name, fn) {
+  if (!SHOW_SLOW_FRAMES) return fn();
   const start = Timer.getTime(frameTimer);
   const result = fn();
   frameParts[name] =
@@ -266,7 +267,8 @@ const toMs = (us) => Math.round(us / 1000);
 
 /** @param {number} state @param {number} totalUs @param {number} flipUs */
 function logFrame(state, totalUs, flipUs) {
-  if (SHOW_SLOW_FRAMES && toMs(totalUs) >= SLOW_FRAME_MS) {
+  if (!SHOW_SLOW_FRAMES) return;
+  if (toMs(totalUs) >= SLOW_FRAME_MS) {
     slowFrameCount++;
     const measured = Object.values(frameParts).reduce((sum, us) => sum + us, 0);
     frameParts.OTHER = totalUs - flipUs - measured;
@@ -347,11 +349,11 @@ function main_loop() {
   timed("MUSIC", () => updateSoundtrack(dt));
 
   const state = gamestate.getState();
-  trace(`clear, screen ${state}`);
+  if (LOG_ENABLED) trace(`clear, screen ${state}`);
   Screen.clear(state === 1 ? GAME_BACKGROUND : undefined);
   const gameStateChanged = state !== lastState;
   lastState = state;
-  if (gameStateChanged) frameEvents.push(`NEW SCREEN ${state}`);
+  if (SHOW_SLOW_FRAMES && gameStateChanged) frameEvents.push(`NEW SCREEN ${state}`);
   switch (state) {
     case 0:
       trace("title update");
@@ -372,7 +374,7 @@ function main_loop() {
       }
       timed("UPDATE", () => world.update(dt));
       timed("DRAW", () => world.render());
-      if (controllerOne.pad.justPressed(Pads.SELECT)) world.telemetry.mark();
+      if (LOG_ENABLED && controllerOne.pad.justPressed(Pads.SELECT)) world.telemetry.mark();
       if (SHOW_INPUT_READOUT) renderInputReadout();
       if (roundOver) {
         roundOver.label.render(
@@ -384,7 +386,7 @@ function main_loop() {
           roundOver = null;
           if (world.getMatchWinner() !== null) gamestate.setState(2);
           else {
-            frameEvents.push("NEXT ROUND");
+            if (SHOW_SLOW_FRAMES) frameEvents.push("NEXT ROUND");
             timed("START", () => world.nextRound());
             world.telemetry.roundStart(world);
           }
@@ -397,7 +399,7 @@ function main_loop() {
         } else if (winner !== null) {
           world.scoreRound(winner);
           const text = winner >= 0 ? `PLAYER ${winner + 1} SCORES!` : "DRAW!";
-          frameEvents.push("BANNER");
+          if (SHOW_SLOW_FRAMES) frameEvents.push("BANNER");
           roundOver = {
             time: ROUND_OVER_TIME,
             label: new Label(text, { scale: 2 }),
@@ -445,7 +447,7 @@ function main_loop() {
       break;
     case 5: {
       if (gameStateChanged) {
-        trace(`character select: new, ${playerCount} players`);
+        if (LOG_ENABLED) trace(`character select: new, ${playerCount} players`);
         characterSelect = new CharacterSelect(
           PLAYER_COLORS.slice(0, playerCount),
         );
@@ -462,7 +464,7 @@ function main_loop() {
       } else if (result === "back") {
         gamestate.setState(0);
       }
-      trace(`character select: update returned ${result}`);
+      if (LOG_ENABLED) trace(`character select: update returned ${result}`);
       // Testing a theory: on real hardware Screen.flip hung from the second frame of
       // this screen even when it drew nothing, while the busy title screen never did.
       titleScreen.update(dt);

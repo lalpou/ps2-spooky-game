@@ -154,7 +154,15 @@ export class Pickup {
    * @param {{x: number, y: number, w: number, h: number}} box a player's hitbox
    */
   touches(box) {
-    return this.overlapChecks(box, true).every(Boolean);
+    // The same comparisons as overlapChecks(box, true), without building an array for
+    // every pickup and player each frame.
+    const f = Math.fround;
+    return (
+      f(box.x) < f(this.x + this.w + REACH) &&
+      f(box.x + box.w) > f(this.x - REACH) &&
+      f(box.y) < f(this.y + this.h + REACH) &&
+      f(box.y + box.h) > f(this.y - REACH)
+    );
   }
 
   /**
@@ -186,8 +194,8 @@ export class Pickup {
     const { image } = sprite;
     image.startx = sprite.x;
     image.starty = sprite.y;
-    image.endx = sprite.x + sprite.w;
-    image.endy = sprite.y + sprite.h;
+    image.endx = sprite.x2;
+    image.endy = sprite.y2;
     image.width = r.w;
     image.height = r.h;
     image.draw(r.x, r.y);

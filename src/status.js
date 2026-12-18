@@ -28,6 +28,14 @@ const STATUS_SPACING = 0.08;
 const STATUS_TIMER_HEIGHT = 0.05;
 const STATUS_TIMER_GAP = 0.03;
 const STATUS_TIMER_BACK_COLOR = Color.new(20, 20, 35, 128);
+/** @type {Record<string, object | null>} each status's icon sprite, looked up once the sheets are loaded */
+const statusIcons = {};
+
+/** @param {string} effect @returns {object | null} */
+function statusIcon(effect) {
+  if (!(effect in statusIcons)) statusIcons[effect] = findSprite(STATUS_ICONS[effect]);
+  return statusIcons[effect];
+}
 
 /**
  * Draws a health bar and, below it, a row of snowballs, centered above a head.
@@ -46,10 +54,14 @@ export function drawStatus(camera, centerX, headTop, { health, maxHealth, ammo, 
   if (maxAmmo !== undefined) {
     const top = bottom - AMMO_SIZE;
     const left = rowLeft(centerX, maxAmmo, AMMO_SIZE, AMMO_SPACING);
+    // The whole row shares its top and bottom edge.
+    const y = camera.toScreenY(top);
+    const h = camera.toScreenY(top + AMMO_SIZE) - y;
     for (let i = 0; i < maxAmmo; i++) {
-      const r = camera.toScreenRect(left + i * (AMMO_SIZE + AMMO_SPACING), top, AMMO_SIZE, AMMO_SIZE);
+      const ammoLeft = left + i * (AMMO_SIZE + AMMO_SPACING);
+      const x = camera.toScreenX(ammoLeft);
       const color = i >= ammo ? SPENT_AMMO_COLOR : i < enhancedAmmo && enhancedColor ? enhancedColor : AMMO_COLOR;
-      Draw.rect(r.x, r.y, r.w, r.h, color);
+      Draw.rect(x, y, camera.toScreenX(ammoLeft + AMMO_SIZE) - x, h, color);
     }
     bottom = top - ROW_GAP;
   }
@@ -59,7 +71,7 @@ export function drawStatus(camera, centerX, headTop, { health, maxHealth, ammo, 
     const left = rowLeft(centerX, statuses.length, STATUS_ICON_SIZE, STATUS_SPACING);
     statuses.forEach(({ effect, fraction }, i) => {
       const x = left + i * (STATUS_ICON_SIZE + STATUS_SPACING);
-      const sprite = findSprite(STATUS_ICONS[effect]);
+      const sprite = statusIcon(effect);
       if (sprite) {
         // Keeps the ornament's shape, centred in its square.
         const w = (STATUS_ICON_SIZE * sprite.w) / sprite.h;

@@ -145,27 +145,32 @@ export class Splash {
   }
 
   update(dt) {
-    for (const fleck of this.flecks) {
+    const { flecks } = this;
+    const gravity = SPLASH.gravity * dt;
+    let kept = 0;
+    for (let i = 0; i < flecks.length; i++) {
+      const fleck = flecks[i];
       fleck.age += dt;
-      fleck.vy += SPLASH.gravity * dt;
+      fleck.vy += gravity;
       fleck.x += fleck.vx * dt;
       fleck.y += fleck.vy * dt;
+      if (fleck.age < fleck.life) flecks[kept++] = fleck;
     }
-    this.flecks = this.flecks.filter((fleck) => fleck.age < fleck.life);
+    flecks.length = kept;
   }
 
   /** @param {import("./camera.js").Camera2D} camera */
   render(camera) {
-    for (const fleck of this.flecks) {
+    const { flecks } = this;
+    for (let i = 0; i < flecks.length; i++) {
+      const fleck = flecks[i];
       // Full size for the first half of its life, then shrinking away.
       const size = fleck.size * Math.min(1, 2 * (1 - fleck.age / fleck.life));
-      const r = camera.toScreenRect(
-        fleck.x - size / 2,
-        fleck.y - size / 2,
-        size,
-        size,
-      );
-      Draw.rect(r.x, r.y, Math.max(1, r.w), Math.max(1, r.h), fleck.color);
+      const left = fleck.x - size / 2;
+      const top = fleck.y - size / 2;
+      const x = camera.toScreenX(left);
+      const y = camera.toScreenY(top);
+      Draw.rect(x, y, Math.max(1, camera.toScreenX(left + size) - x), Math.max(1, camera.toScreenY(top + size) - y), fleck.color);
     }
   }
 }

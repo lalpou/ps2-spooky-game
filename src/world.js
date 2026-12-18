@@ -7,7 +7,7 @@ import { CHARACTERS } from "./characterselect.js";
 import { Telemetry } from "./telemetry.js";
 import { Pickup, RESPAWN_KINDS } from "./pickups.js";
 import { DamageNumber } from "./damage.js";
-import { log } from "./debuglog.js";
+import { log, LOG_ENABLED } from "./debuglog.js";
 
 /** Every map, with the name the level picker shows. */
 export const MAPS = [
@@ -106,6 +106,20 @@ const DROP_INTERVAL = 5;
 const DROPS = ["xmas/ornament_gold", "xmas/ornament_purple", "xmas/ornament_red", "heart"];
 /** Drops start this many cells above the top of the screen, so they fall into view. */
 const DROP_ABOVE_SCREEN = 0.5;
+
+/**
+ * Drops the items that are no longer alive, keeping the order of the rest. In place,
+ * so a frame doesn't build a new array for every list of effects.
+ * @param {{alive: boolean}[]} items
+ */
+function removeDead(items) {
+  let kept = 0;
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (item.alive) items[kept++] = item;
+  }
+  items.length = kept;
+}
 
 /** @param {{x: number, y: number, w: number, h: number}} b @returns {string} a hitbox for the log */
 const box = (b) => `x ${b.x.toFixed(3)} y ${b.y.toFixed(3)} w ${b.w.toFixed(3)} h ${b.h.toFixed(3)}`;
@@ -214,6 +228,8 @@ export class World {
     });
     /** @type {import("./snowball.js").Snowball[]} */
     this.snowballs = [];
+    /** @type {Player[]} reused every frame for the players the camera follows */
+    this.onMap = [];
     /** @type {Splat[]} */
     this.splats = [];
     /** Fresh every round: the level keeps where they start, the round which are taken. */
@@ -236,66 +252,81 @@ export class World {
   update(dt) {
     const step = Math.min(dt, MAX_DT);
     this.time += step;
-    this.telemetry.frame(dt, this.players, this.snowballs);
-    const thrown = [];
-    this.players.forEach((player, i) => {
-      const snowball = player.update(step, this.controllers[i] ?? IDLE_CONTROLLER, this.level);
+    const { players, pickups, snowballs, splats, damageNumbers, level, telemetry } = this;
+    telemetry.frame(dt, players, snowballs);
+    // Snowballs thrown this frame go on the end and start moving next frame, so even a
+    // point-blank throw is drawn at least once before it can hit.
+    const flying = snowballs.length;
+    for (let i = 0; i < players.length; i++) {
+      const player = players[i];
+      const snowball = player.update(step, this.controllers[i] ?? IDLE_CONTROLLER, level);
       if (snowball) {
-        thrown.push(snowball);
-        this.telemetry.thrown(snowball, this.players);
+        snowballs.push(snowball);
+        telemetry.thrown(snowball, players);
       }
-      if (!player.alive) return;
-      for (const pickup of this.pickups) {
+      if (!player.alive) continue;
+      for (let p = 0; p < pickups.length; p++) {
+        const pickup = pickups[p];
         if (pickup.taken || !pickup.touches(player)) continue;
         pickup.take();
         player.collect(pickup.effect);
         if (pickup.dropped) this.lastTakenDrop = pickup.name;
-        log(`pickup ${pickup.name} taken by P${i + 1}: pickup ${box(pickup)}, player ${box(player)}`);
-      }
-    });
-    for (const pickup of this.pickups) {
-      const wasTaken = pickup.taken;
-      pickup.update(step, this.level);
-      if (wasTaken && !pickup.taken) {
-        this.reshuffle(pickup);
-        log(`pickup ${pickup.name} back: ${box(pickup)}`);
+        if (LOG_ENABLED) log(`pickup ${pickup.name} taken by P${i + 1}: pickup ${box(pickup)}, player ${box(player)}`);
       }
     }
-    if (this.pickups.some((pickup) => pickup.gone)) this.pickups = this.pickups.filter((pickup) => !pickup.gone);
+    // Dropped pickups that were taken are gone for good, so they are removed as the rest update.
+    let kept = 0;
+    for (let p = 0; p < pickups.length; p++) {
+      const pickup = pickups[p];
+      const wasTaken = pickup.taken;
+      pickup.update(step, level);
+      if (wasTaken && !pickup.taken) {
+        this.reshuffle(pickup);
+        if (LOG_ENABLED) log(`pickup ${pickup.name} back: ${box(pickup)}`);
+      }
+      if (!pickup.gone) pickups[kept++] = pickup;
+    }
+    pickups.length = kept;
     if (this.time >= this.nextDropAt) {
       this.nextDropAt += DROP_INTERVAL;
       this.dropPickup();
     }
-    if (LOG_PICKUPS_NEAR) this.logPickupsNear();
-    // Debugging pickups that won't be collected: SELECT writes them all to debug.log.
-    if (this.controllers.some((controller) => controller.pad.justPressed(Pads.SELECT))) this.logPickups();
-    for (const snowball of this.snowballs) {
-      snowball.update(step, this.level, this.players);
-      this.telemetry.track(snowball, this.players, step);
+    if (LOG_ENABLED) {
+      if (LOG_PICKUPS_NEAR) this.logPickupsNear();
+      // Debugging pickups that won't be collected: SELECT writes them all to debug.log.
+      if (this.controllers.some((controller) => controller.pad.justPressed(Pads.SELECT))) this.logPickups();
+    }
+    for (let i = 0; i < flying; i++) {
+      const snowball = snowballs[i];
+      snowball.update(step, level, players);
+      telemetry.track(snowball, players, step);
       if (!snowball.alive) {
-        this.splats.push(new Splat(snowball));
+        splats.push(new Splat(snowball));
         if (snowball.hitTarget) {
-          this.splats.push(new Splash(snowball));
+          splats.push(new Splash(snowball));
           this.hitSound.play();
         }
       }
     }
-    // Snowballs start moving the frame after they are thrown, so even a point-blank
-    // throw is drawn at least once before it can hit.
-    this.snowballs = this.snowballs
-      .filter((snowball) => snowball.alive)
-      .concat(thrown);
+    removeDead(snowballs);
     // Damage from snowball hits and poison or fire ticks this frame becomes floating numbers.
-    for (const player of this.players) {
-      for (const { amount, effect } of player.damageTaken) {
-        this.damageNumbers.push(new DamageNumber(player, amount, effect));
+    for (let i = 0; i < players.length; i++) {
+      const player = players[i];
+      const taken = player.damageTaken;
+      if (taken.length === 0) continue;
+      for (let t = 0; t < taken.length; t++) {
+        damageNumbers.push(new DamageNumber(player, taken[t].amount, taken[t].effect));
       }
-      player.damageTaken.length = 0;
+      taken.length = 0;
     }
-    for (const number of this.damageNumbers) number.update(step);
-    this.damageNumbers = this.damageNumbers.filter((number) => number.alive);
-    for (const splat of this.splats) splat.update(step);
-    this.splats = this.splats.filter((splat) => splat.alive);
+    if (damageNumbers.length > 0) {
+      for (let i = 0; i < damageNumbers.length; i++) damageNumbers[i].update(step);
+      removeDead(damageNumbers);
+    }
+    if (splats.length > 0) {
+      for (let i = 0; i < splats.length; i++) splats[i].update(step);
+      removeDead(splats);
+    }
   }
 
   /**
@@ -304,35 +335,46 @@ export class World {
    * knocking out player 2, and loses (-1) by knocking themselves out.
    */
   getWinner() {
+    const { players } = this;
     if (this.practice) {
-      if (!this.players[0].alive) return -1;
-      return this.players[1].alive ? null : 0;
+      if (!players[0].alive) return -1;
+      return players[1].alive ? null : 0;
     }
-    const alive = this.players.filter((player) => player.alive);
-    if (alive.length > 1) return null;
-    return alive.length === 1 ? this.players.indexOf(alive[0]) : -1;
+    let alive = 0;
+    let last = -1;
+    for (let i = 0; i < players.length; i++) {
+      if (!players[i].alive) continue;
+      alive++;
+      last = i;
+    }
+    if (alive > 1) return null;
+    return last;
   }
 
   render() {
+    const { players, camera, level, snowballs, splats, damageNumbers, pickups, onMap } = this;
     // Someone who fell out keeps falling; following them would pull the camera off the map.
-    const onMap = this.players.filter((player) => !player.fellOut(this.level));
-    this.camera.fit(onMap.length > 0 ? onMap : this.players, this.level);
+    onMap.length = 0;
+    for (let i = 0; i < players.length; i++) {
+      if (!players[i].fellOut(level)) onMap.push(players[i]);
+    }
+    camera.fit(onMap.length > 0 ? onMap : players, level);
 
-    this.level.render(this.camera, this.time);
-    for (const pickup of this.pickups) pickup.render(this.camera, this.time);
-    this.telemetry.render(this.camera, this.level.renderStats);
-    for (const player of this.players) player.render(this.camera);
-    for (const snowball of this.snowballs) snowball.render(this.camera);
-    for (const splat of this.splats) splat.render(this.camera);
-    for (const number of this.damageNumbers) number.render(this.camera);
+    level.render(camera, this.time);
+    for (let i = 0; i < pickups.length; i++) pickups[i].render(camera, this.time);
+    this.telemetry.render(camera, level.renderStats);
+    for (let i = 0; i < players.length; i++) players[i].render(camera);
+    for (let i = 0; i < snowballs.length; i++) snowballs[i].render(camera);
+    for (let i = 0; i < splats.length; i++) splats[i].render(camera);
+    for (let i = 0; i < damageNumbers.length; i++) damageNumbers[i].render(camera);
     if (SHOW_HITBOXES) {
-      this.level.renderHitboxes(this.camera, LEVEL_HITBOX_COLOR, ICE_HITBOX_COLOR);
-      for (const box of [...this.players, ...this.snowballs]) {
-        outlineHitbox(this.camera, box);
+      level.renderHitboxes(camera, LEVEL_HITBOX_COLOR, ICE_HITBOX_COLOR);
+      for (const box of [...players, ...snowballs]) {
+        outlineHitbox(camera, box);
       }
     }
     // Last, so it stays on top of the level and the players.
-    renderHud(this.players, this.players.map((_, i) => this.roundWins[i] ?? 0));
+    renderHud(players, this.roundWins);
   }
 
   /** A respawning ornament comes back as a random other kind, so a spot isn't always the same. */
@@ -383,7 +425,7 @@ export class World {
     const spawn = { name, sprite, x: x + 0.5 - w / 2, y: startY, w, h };
     this.pickups.push(new Pickup(spawn, { landY: ground - h }));
     this.lastDrop = name;
-    log(`drop ${name} in column ${x} at ${this.time.toFixed(2)}s`);
+    if (LOG_ENABLED) log(`drop ${name} in column ${x} at ${this.time.toFixed(2)}s`);
   }
 
   /** See LOG_PICKUPS_NEAR. */

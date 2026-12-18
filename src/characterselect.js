@@ -1,7 +1,7 @@
 import { Label } from "./ui/label.js";
 
 import { drawFrame } from "./sprite.js";
-import { trace, logChange } from "./debuglog.js";
+import { trace, logChange, LOG_ENABLED } from "./debuglog.js";
 
 const FRAME_SIZE = 16;
 const IDLE_FPS = 6;
@@ -183,13 +183,13 @@ export class CharacterSelect {
       const x = Math.round(cx - size / 2);
       const frame = Math.floor(this.time * IDLE_FPS) % character.idle.frames;
       if (drawn("sprites")) {
-        trace(`character select: sprite ${character.name} frame ${frame} at ${x},${top} size ${size}`);
+        if (LOG_ENABLED) trace(`character select: sprite ${character.name} frame ${frame} at ${x},${top} size ${size}`);
         drawFrame(character.idle, frame, x, top, size, size);
       }
       if (!drawn("names and tags")) return;
 
       const name = nameLabels[c];
-      trace(`character select: name ${character.name}`);
+      if (LOG_ENABLED) trace(`character select: name ${character.name}`);
       name.render(cx - name.size.width / 2, top + size + 12);
 
       let tagY = top + size + 12 + name.size.height + TAG_GAP;
@@ -198,12 +198,12 @@ export class CharacterSelect {
         if (choice !== c) return;
         const color = this.playerColors[p];
         tag.text = this.ready[p] ? `P${p + 1} READY` : `P${p + 1}`;
-        trace(`character select: tag ${tag.text}`);
+        if (LOG_ENABLED) trace(`character select: tag ${tag.text}`);
         tag.render(cx - tag.size.width / 2, tagY, color);
         tagY += tag.size.height + TAG_GAP;
         if (this.ready[p]) {
           const gap = OUTLINE_GAP + outlines * OUTLINE_SPACING;
-          trace(`character select: outline P${p + 1}`);
+          if (LOG_ENABLED) trace(`character select: outline P${p + 1}`);
           outline(x - gap, top - gap, size + gap * 2, size + gap * 2, color);
           outlines++;
         }

@@ -23,8 +23,10 @@ const HEALTH_BAR_WIDTH = 104;
 const HEALTH_BAR_HEIGHT = 14;
 /** Between the portrait and the health bar. */
 const GAP = 8;
-const star = new Image("assets/pixel-platformer/collectibles/star.png");
 const STAR_SIZE = 16;
+const star = new Image("assets/pixel-platformer/collectibles/star.png");
+star.width = STAR_SIZE;
+star.height = STAR_SIZE;
 /** Between the health bar and the wins row, and between the number and the star. */
 const WINS_GAP = 4;
 const winsLabel = new Label("", { color: Color.new(255, 255, 255, 128) });
@@ -38,14 +40,18 @@ const darkened = (color) =>
   );
 /** One darkened colour per player colour, made once instead of every frame. */
 const backgrounds = new Map();
+/** Screen width in pixels, read the first time the HUD is drawn. */
+let screenWidth = 0;
 
 /**
  * @param {import("./player.js").Player[]} players
  * @param {number[]} wins rounds won per player
  */
 export function renderHud(players, wins) {
-  const { width } = Screen.getMode();
-  players.forEach((player, i) => {
+  if (screenWidth === 0) screenWidth = Screen.getMode().width;
+  const width = screenWidth;
+  for (let i = 0; i < players.length; i++) {
+    const player = players[i];
     // Player 1 on the left, the next on the right; each panel grows towards the middle.
     const fromRight = i % 2 === 1;
     const portraitX = fromRight ? width - MARGIN - PORTRAIT_SIZE : MARGIN;
@@ -59,14 +65,13 @@ export function renderHud(players, wins) {
 
     // The number then a star, lined up with the bar's inner edge.
     winsLabel.text = `${wins[i] ?? 0}`;
-    const rowWidth = winsLabel.size.width + WINS_GAP + STAR_SIZE;
+    const labelSize = winsLabel.size;
+    const rowWidth = labelSize.width + WINS_GAP + STAR_SIZE;
     const rowX = fromRight ? contentX - rowWidth : contentX;
     const rowY = top + HEALTH_BAR_HEIGHT + WINS_GAP * 2;
-    winsLabel.render(rowX, rowY + (STAR_SIZE - winsLabel.size.height) / 2);
-    star.width = STAR_SIZE;
-    star.height = STAR_SIZE;
-    star.draw(rowX + winsLabel.size.width + WINS_GAP, rowY);
-  });
+    winsLabel.render(rowX, rowY + (STAR_SIZE - labelSize.height) / 2);
+    star.draw(rowX + labelSize.width + WINS_GAP, rowY);
+  }
 }
 
 /**

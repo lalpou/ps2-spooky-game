@@ -12,6 +12,8 @@ export class Controller {
   constructor(pad, deadzone) {
     this.pad = Pads.get(pad);
     this.deadzone = deadzone;
+    /** The deadzone in raw stick units, squared, to test a resting stick without a square root. */
+    this.rawDeadzoneSquared = deadzone * 128 * (deadzone * 128);
   }
 
   getLeftStick() {
@@ -27,6 +29,9 @@ export class Controller {
    * @returns {{x: number, y: number} | null} unit vector, or null while the right stick is centered
    */
   getAim() {
+    const { rx, ry } = this.pad;
+    // The right stick rests most of the time, and this runs for every player every frame.
+    if (rx * rx + ry * ry < this.rawDeadzoneSquared) return null;
     const stick = this.getRightStick();
     const length = Math.hypot(stick.x, stick.y);
     return length > 0 ? { x: stick.x / length, y: stick.y / length } : null;

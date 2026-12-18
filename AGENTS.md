@@ -36,6 +36,13 @@ How to use it:
 - A new top-level file or folder the game needs at runtime must be added to the `include` list in both scripts.
 - A disc is read-only, so anything the game writes next to itself (`scores.json`) is not saved when running from ISO.
 
+## Performance and debug logging
+
+- A frame has 20 ms on a PAL console. Native calls from JS (`image.draw`, every `image.startx = ...` setter, `Draw.*`, `Screen.getMode()`) and JS function calls are what cost time, so per-frame loops avoid repeating them: `Level.render` works out screen edges once per grid line and only sets the sheet image's fields when they change.
+- Level tiles are drawn by Athena's `TileMap` renderer (one native call for the whole level) when `USE_TILEMAP` in `src/level.js` is true. Set it to false to draw each tile with `image.draw`; both paths put the same sprites in the same places. The docs for `TileMap` are thin, so its buffer layout, colours (128 is unchanged) and pixel offset were read from upstream `src/tile_render.c`, `src/js_api/ath_sprite.c` and `src/vu1/draw_2D_tile_list.vcl`.
+- `LOG_ENABLED` in `src/debuglog.js` turns on `debug.log` and the match telemetry. It is off by default because every line is a file write on the USB stick, which alone costs the frame rate. Turn it on only to trace a problem on the console.
+- Compare whole numbers, or use `Math.min` / `Math.max`, where a result decides what is drawn or hit: QuickJS on the PS2 gets some comparisons between two non-integer doubles wrong (see `Level.render` and `Pickup.touches`).
+
 ## Docs maintenance
 
 - `docs/athena/` was generated from the upstream README and `docs/` on 2026-10-30. Content is verbatim, split per module.

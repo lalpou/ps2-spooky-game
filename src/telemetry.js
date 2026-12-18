@@ -1,6 +1,6 @@
 // Gameplay events and state snapshots in debug.log, so a bug seen on the console
 // (hits not landing, players stuck) can be traced afterwards from the file.
-import { log, logMemory } from "./debuglog.js";
+import { log, logMemory, LOG_ENABLED } from "./debuglog.js";
 import { DODGE_INVULNERABLE_TIME } from "./player.js";
 import { describeSheets } from "./level.js";
 
@@ -83,6 +83,7 @@ export class Telemetry {
 
   /** @param {import("./world.js").World} world */
   roundStart(world) {
+    if (!LOG_ENABLED) return;
     this.startRound();
     const characters = world.players.map((p, i) => `P${i + 1}=${p.character?.name ?? "box"}`);
     log(
@@ -98,6 +99,7 @@ export class Telemetry {
    * @param {import("./player.js").Player[]} players
    */
   roundEnd(winner, players) {
+    if (!LOG_ENABLED) return;
     const counts = Object.entries(this.counts).map(([name, n]) => `${name}=${n}`).join(" ");
     log(`ROUND END winner=${winner >= 0 ? `P${winner + 1}` : "none"} ${counts}`);
     players.forEach((player, i) => log(describePlayer(player, i)));
@@ -110,6 +112,7 @@ export class Telemetry {
    * @param {import("./snowball.js").Snowball[]} snowballs
    */
   frame(dt, players, snowballs) {
+    if (!LOG_ENABLED) return;
     this.frames++;
     if (!(dt >= MIN_NORMAL_DT && dt <= MAX_NORMAL_DT)) log(`DT unusual frame time ${dt}`);
     if (dt < this.minDt) this.minDt = dt;
@@ -181,6 +184,7 @@ export class Telemetry {
 
   /** Logs the last render in full; for a button to press the moment something looks wrong. */
   mark() {
+    if (!LOG_ENABLED) return;
     log("MARK pressed");
     this.logRender("  render");
     logMemory();
@@ -210,6 +214,7 @@ export class Telemetry {
    * @param {import("./player.js").Player[]} players
    */
   thrown(snowball, players) {
+    if (!LOG_ENABLED) return;
     const thrower = players.indexOf(snowball.owner);
     const flight = { id: this.nextId++, thrower, age: 0, closest: players.map(() => Infinity), overlapped: players.map(() => false), warned: false };
     this.flights.set(snowball, flight);
@@ -227,6 +232,7 @@ export class Telemetry {
    * @param {number} dt seconds
    */
   track(snowball, players, dt) {
+    if (!LOG_ENABLED) return;
     const flight = this.flights.get(snowball);
     if (!flight) return;
     flight.age += dt;

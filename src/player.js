@@ -150,6 +150,9 @@ const WIDTH = 0.75;
 const HEIGHT = 1;
 const CROUCH_HEIGHT = 0.5;
 
+/** Shared by every player without a status, which is most frames. Never changed. */
+const NO_STATUSES = [];
+
 const approach = (value, target, maxDelta) =>
   value < target
     ? Math.min(value + maxDelta, target)
@@ -288,10 +291,16 @@ export class Player {
     this.flashTime = countDown(this.flashTime, dt);
     this.speedTime = countDown(this.speedTime, dt);
     this.updateStatuses(dt);
-    for (const ghost of this.dashTrail) ghost.age += dt;
-    this.dashTrail = this.dashTrail.filter(
-      (ghost) => ghost.age < DASH_TRAIL_LIFE,
-    );
+    const trail = this.dashTrail;
+    if (trail.length > 0) {
+      let kept = 0;
+      for (let i = 0; i < trail.length; i++) {
+        const ghost = trail[i];
+        ghost.age += dt;
+        if (ghost.age < DASH_TRAIL_LIFE) trail[kept++] = ghost;
+      }
+      trail.length = kept;
+    }
     this.throwCooldown = countDown(this.throwCooldown, dt);
     this.animationTime += dt;
 
@@ -465,20 +474,28 @@ export class Player {
 
   /** Damage ticks from poison and fire. They ignore invulnerability, like a fall does. */
   updateStatuses(dt) {
-    for (const [effect, status] of Object.entries(this.statuses)) {
-      if (status.ticksLeft === 0) continue;
-      status.timer -= dt;
-      while (status.timer <= 0 && status.ticksLeft > 0 && this.alive) {
-        status.timer += TICK_INTERVAL;
-        status.ticksLeft--;
-        const weak = this.character?.weakTo === effect ? WEAKNESS_MULTIPLIER : 1;
-        const damage = TICK_DAMAGE * weak;
-        this.health = Math.max(0, this.health - damage);
-        this.flashTime = Math.max(this.flashTime, TICK_FLASH_TIME);
-        this.damageTaken.push({ amount: damage, effect });
-      }
-      if (!this.alive) status.ticksLeft = 0;
+    const { poison, fire } = this.statuses;
+    if (poison.ticksLeft !== 0) this.tickStatus("poison", poison, dt);
+    if (fire.ticksLeft !== 0) this.tickStatus("fire", fire, dt);
+  }
+
+  /**
+   * @param {"poison" | "fire"} effect
+   * @param {{ticksLeft: number, timer: number}} status
+   * @param {number} dt seconds
+   */
+  tickStatus(effect, status, dt) {
+    status.timer -= dt;
+    while (status.timer <= 0 && status.ticksLeft > 0 && this.alive) {
+      status.timer += TICK_INTERVAL;
+      status.ticksLeft--;
+      const weak = this.character?.weakTo === effect ? WEAKNESS_MULTIPLIER : 1;
+      const damage = TICK_DAMAGE * weak;
+      this.health = Math.max(0, this.health - damage);
+      this.flashTime = Math.max(this.flashTime, TICK_FLASH_TIME);
+      this.damageTaken.push({ amount: damage, effect });
     }
+    if (!this.alive) status.ticksLeft = 0;
   }
 
   /**
@@ -486,6 +503,8 @@ export class Player {
    * @returns {{effect: "speed" | "poison" | "fire", fraction: number}[]} fraction of the time left, 0 to 1
    */
   activeStatuses() {
+    const { poison, fire } = this.statuses;
+    if (this.speedTime <= 0 && poison.ticksLeft === 0 && fire.ticksLeft === 0) return NO_STATUSES;
     const active = [];
     if (this.speedTime > 0) active.push({ effect: "speed", fraction: this.speedTime / STATUS_TIME });
     for (const effect of ["poison", "fire"]) {
@@ -743,6 +762,7 @@ export class Player {
 
   /** @param {import("./camera.js").Camera2D} camera */
   renderDashTrail(camera) {
+    if (this.dashTrail.length === 0) return;
     const { r, g, b } = this.character.dashTint;
     for (const ghost of this.dashTrail) {
       const alpha = Math.round(
