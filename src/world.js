@@ -4,7 +4,13 @@ import { Player } from "./player.js";
 import { Splat } from "./snowball.js";
 import { placeDummies } from "./dummy.js";
 
-const LEVEL_PATH = "assets/maps/level1.json";
+const MAP_PATHS = [
+  "assets/maps/level1.json",
+  "assets/maps/level2.json",
+  "assets/maps/level3.json",
+];
+/** Rounds a player needs to win the match: best of 5. */
+export const ROUNDS_TO_WIN = 3;
 /** Tiles are this many pixels square at zoom 1. */
 const TILE_SIZE = 16;
 /** Closest the camera zooms in on the players; fully zoomed out it shows the whole level. */
@@ -24,6 +30,25 @@ const DUMMY_SPAWN_CLEARANCE = 4;
 // from the filled boxes so a size mismatch between the two shows up.
 const SHOW_HITBOXES = false;
 const HITBOX_COLOR = Color.new(0, 255, 0, 128);
+
+/** Round-win dots in the top-left corner, in screen pixels. */
+const SCORE_DOT = { margin: 14, radius: 5, gap: 16, rowGap: 16 };
+const SCORE_EMPTY_COLOR = Color.new(255, 255, 255, 128);
+const SCORE_OUTLINE_COLOR = Color.new(10, 10, 20, 128);
+
+/**
+ * @template T
+ * @param {T[]} items
+ * @returns {T[]} a shuffled copy
+ */
+function shuffled(items) {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
 
 /**
  * @param {import("./camera.js").Camera2D} camera
@@ -51,7 +76,63 @@ export class World {
     /** @type {import("./characterselect.js").Character[]} picked per player, used from the next reset */
     this.characters = [];
     this.camera = new Camera2D(TILE_SIZE * MAX_ZOOM, CAMERA_PADDING);
+    /** @type {Map<string, Level>} each map is loaded once and kept */
+    this.levels = new Map();
+    /** @type {string[]} maps still to come before they are shuffled again */
+    this.mapQueue = [];
+    /** @type {string | null} */
+    this.mapPath = null;
+    this.startMatch();
+  }
+
+  /** Clears the round wins and starts the first round on a shuffled map. */
+  startMatch() {
+    /** @type {number[]} rounds won, per player */
+    this.roundWins = this.controllers.map(() => 0);
+    this.nextRound();
+  }
+
+  /** Starts a fresh round on the next map in the shuffle. */
+  nextRound() {
+    this.level = this.loadLevel(this.nextMapPath());
     this.reset();
+  }
+
+  /**
+   * Every map comes up once before any repeats, and a new shuffle never starts
+   * with the map that was just played.
+   * @returns {string}
+   */
+  nextMapPath() {
+    if (this.mapQueue.length === 0) {
+      this.mapQueue = shuffled(MAP_PATHS);
+      if (this.mapQueue[0] === this.mapPath && this.mapQueue.length > 1) {
+        this.mapQueue.push(this.mapQueue.shift());
+      }
+    }
+    this.mapPath = this.mapQueue.shift();
+    return this.mapPath;
+  }
+
+  /** @param {string} path */
+  loadLevel(path) {
+    let level = this.levels.get(path);
+    if (!level) {
+      level = Level.load(path);
+      this.levels.set(path, level);
+    }
+    return level;
+  }
+
+  /** @param {number} winner index from getWinner; a draw (-1) scores nobody */
+  scoreRound(winner) {
+    if (winner >= 0) this.roundWins[winner]++;
+  }
+
+  /** @returns {number | null} index of the player who has won the match, if any */
+  getMatchWinner() {
+    const index = this.roundWins.findIndex((wins) => wins >= ROUNDS_TO_WIN);
+    return index >= 0 ? index : null;
   }
 
   /**
@@ -65,8 +146,6 @@ export class World {
   }
 
   reset() {
-    // Nothing changes the level during a round, so it is loaded only once.
-    this.level ??= Level.load(LEVEL_PATH);
     this.players = this.controllers.map((_, i) => {
       const spawn = this.level.spawns[i];
       const player = new Player(spawn.x, spawn.y, PLAYER_COLORS[i]);
@@ -124,6 +203,19 @@ export class World {
     return alive.length === 1 ? this.players.indexOf(alive[0]) : -1;
   }
 
+  /** One row of dots per player: filled in their color for each round won, white otherwise. */
+  renderRoundWins() {
+    const { margin, radius, gap, rowGap } = SCORE_DOT;
+    this.roundWins.forEach((wins, player) => {
+      const y = margin + radius + player * rowGap;
+      for (let round = 0; round < ROUNDS_TO_WIN; round++) {
+        const x = margin + radius + round * gap;
+        Draw.circle(x, y, radius + 1, SCORE_OUTLINE_COLOR, true);
+        Draw.circle(x, y, radius, round < wins ? PLAYER_COLORS[player] : SCORE_EMPTY_COLOR, true);
+      }
+    });
+  }
+
   render() {
     this.camera.fit(this.players, this.level);
 
@@ -132,6 +224,7 @@ export class World {
     for (const player of this.players) player.render(this.camera);
     for (const snowball of this.snowballs) snowball.render(this.camera);
     for (const splat of this.splats) splat.render(this.camera);
+    if (!this.practice) this.renderRoundWins();
     if (SHOW_HITBOXES) {
       for (const box of [...this.players, ...this.dummies, ...this.snowballs]) {
         outlineHitbox(this.camera, box);

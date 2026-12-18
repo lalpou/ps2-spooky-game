@@ -71,13 +71,19 @@ menu.setPos({
 let endScreen = null;
 
 /** Title above a Retry/Menu menu, centered as one block. */
-function buildEndScreen(title) {
+/**
+ * @param {string} title
+ * @param {string} [subtitle]
+ */
+function buildEndScreen(title, subtitle) {
   const menu = new Menu(0, 0, 10);
   menu.addOption("Retry", () => gamestate.setState(1));
   menu.addOption("Menu", () => gamestate.setState(0));
 
   const screen = new Composition(0, 0, Composition.VERTICAL, 30);
-  screen.addItems(new Label(title, { scale: 2 }), menu);
+  screen.addItems(new Label(title, { scale: 2 }));
+  if (subtitle) screen.addItems(new Label(subtitle, { scale: 1.5 }));
+  screen.addItems(menu);
   screen.setPos({
     x: (canvas.width - screen.size.width) / 2,
     y: (canvas.height - screen.size.height) / 2,
@@ -137,6 +143,10 @@ function buildScoreboard() {
 }
 
 const GAME_BACKGROUND = Color.new(20, 20, 35, 128);
+/** Seconds the result of a round shows before the next round, or the end screen, starts. */
+const ROUND_OVER_TIME = 2;
+/** @type {{time: number, label: Label} | null} set while a finished round's result shows */
+let roundOver = null;
 
 // Shows each pad's raw state during play, to debug controller setups.
 const SHOW_INPUT_READOUT = false;
@@ -203,21 +213,45 @@ function main_loop() {
     case 1:
       if (gameStateChanged) {
         playMusic("assets/_old/halloween-maze-song.wav");
-        world.reset();
+        world.startMatch();
         score = 0;
+        roundOver = null;
       }
       world.update(dt);
       world.render();
       if (SHOW_INPUT_READOUT) renderInputReadout();
-      if (world.getWinner() !== null) gamestate.setState(2);
+      if (roundOver) {
+        roundOver.label.render(
+          (canvas.width - roundOver.label.size.width) / 2,
+          (canvas.height - roundOver.label.size.height) / 3,
+        );
+        roundOver.time -= dt;
+        if (roundOver.time <= 0) {
+          roundOver = null;
+          if (world.getMatchWinner() !== null) gamestate.setState(2);
+          else world.nextRound();
+        }
+      } else {
+        const winner = world.getWinner();
+        if (winner !== null && world.practice) {
+          gamestate.setState(2);
+        } else if (winner !== null) {
+          world.scoreRound(winner);
+          const text = winner >= 0 ? `PLAYER ${winner + 1} SCORES!` : "DRAW!";
+          roundOver = { time: ROUND_OVER_TIME, label: new Label(text, { scale: 2 }) };
+        }
+      }
       if (controllerOne.pad.justPressed(Pads.START)) gamestate.setState(0);
       break;
     case 2:
       if (gameStateChanged) {
-        const winner = world.getWinner();
-        let title = winner >= 0 ? `PLAYER ${winner + 1} WINS` : "DRAW";
-        if (world.practice) title = winner === 0 ? "ALL DUMMIES DOWN!" : "KNOCKED OUT!";
-        endScreen = buildEndScreen(title);
+        if (world.practice) {
+          const cleared = world.getWinner() === 0;
+          endScreen = buildEndScreen(cleared ? "ALL DUMMIES DOWN!" : "KNOCKED OUT!");
+        } else {
+          const winner = world.getMatchWinner();
+          endScreen = buildEndScreen(`PLAYER ${winner + 1} WINS`, world.roundWins.join(" - "));
+        }
       }
       endScreen.menu.update(controllerOne.pad);
       endScreen.screen.render();
