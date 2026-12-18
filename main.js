@@ -20,7 +20,14 @@ let lastState = null;
 const controllers = [new Controller(0, 0.25), new Controller(1, 0.25)];
 const controllerOne = controllers[0];
 const world = new World(controllers);
-const characterSelect = new CharacterSelect(PLAYER_COLORS.slice(0, controllers.length));
+/** Players in the next round: 1 practises against dummies, 2 play each other. */
+let playerCount = 2;
+let characterSelect = null;
+
+function startCharacterSelect(count) {
+  playerCount = count;
+  gamestate.setState(5);
+}
 let music = null;
 let score = 0;
 
@@ -46,11 +53,12 @@ const margin = 20;
 
 const titleScreen = new TitleScreen();
 const MENU_OPTION_COLOR = Color.new(170, 200, 255, 128);
-const MENU_GAP_BELOW_TITLE = 30;
+const MENU_GAP_BELOW_TITLE = 16;
 
-const menu = new Menu(0, 0, 14);
+const menu = new Menu(0, 0, 8);
 const menuOptions = [
-  menu.addOption("Play", () => gamestate.setState(5)),
+  menu.addOption("1 Player", () => startCharacterSelect(1)),
+  menu.addOption("2 Players", () => startCharacterSelect(2)),
   menu.addOption("Scoreboard", () => gamestate.setState(4)),
   menu.addOption("Exit"),
 ];
@@ -136,28 +144,14 @@ const inputLabels = controllers.map(
   (_, i) => new Label("", { color: Color.new(255, 255, 255, 128) }),
 );
 
-const hudLabels = controllers.map(() => new Label(""));
-
-/** Health and snowballs per player, along the bottom: odd players left, even right. */
-function renderHud() {
-  world.players.forEach((player, i) => {
-    const label = hudLabels[i];
-    label.text = `P${i + 1} HP ${player.health} SNOW ${player.snowballs}`;
-    const row = Math.floor(i / 2);
-    const x = i % 2 === 0 ? margin : canvas.width - label.size.width - margin;
-    const y = canvas.height - margin - (row + 1) * (label.size.height + 4);
-    label.render(x, y, player.color);
-  });
-}
-
 function renderInputReadout() {
-  controllers.forEach((controller, i) => {
-    const { pad } = controller;
+  world.players.forEach((player, i) => {
+    const { pad } = controllers[i];
     const label = inputLabels[i];
     const active = Pads.isActive(i) ? "ON " : "OFF";
     const btns = ("0000" + pad.btns.toString(16).toUpperCase()).slice(-4);
     const cross = pad.pressed(Pads.CROSS) ? "X" : "-";
-    const grounded = world.players[i].grounded ? "GND" : "AIR";
+    const grounded = player.grounded ? "GND" : "AIR";
     label.text = `P${i + 1} ${active} ${btns} LX${pad.lx} ${cross} ${grounded}`;
     label.render(margin, margin + i * (label.size.height + 4));
   });
@@ -195,7 +189,6 @@ function main_loop() {
       }
       world.update(dt);
       world.render();
-      renderHud();
       if (SHOW_INPUT_READOUT) renderInputReadout();
       if (world.getWinner() !== null) gamestate.setState(2);
       if (controllerOne.pad.justPressed(Pads.START)) gamestate.setState(0);
@@ -203,7 +196,9 @@ function main_loop() {
     case 2:
       if (gameStateChanged) {
         const winner = world.getWinner();
-        endScreen = buildEndScreen(winner >= 0 ? `PLAYER ${winner + 1} WINS` : "DRAW");
+        let title = winner >= 0 ? `PLAYER ${winner + 1} WINS` : "DRAW";
+        if (world.practice) title = "ALL DUMMIES DOWN!";
+        endScreen = buildEndScreen(title);
       }
       endScreen.menu.update(controllerOne.pad);
       endScreen.screen.render();
@@ -228,10 +223,11 @@ function main_loop() {
       scoreboard.render();
       break;
     case 5: {
-      if (gameStateChanged) characterSelect.reset();
-      const result = characterSelect.update(dt, controllers);
+      if (gameStateChanged) characterSelect = new CharacterSelect(PLAYER_COLORS.slice(0, playerCount));
+      const result = characterSelect.update(dt, controllers.slice(0, playerCount));
       if (result === "start") {
         world.characters = characterSelect.picks;
+        world.setMode(playerCount, playerCount === 1);
         gamestate.setState(1);
       } else if (result === "back") {
         gamestate.setState(0);

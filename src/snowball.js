@@ -32,9 +32,10 @@ export class Snowball {
   /**
    * @param {number} dt seconds
    * @param {import("./level.js").Level} level
-   * @param {import("./player.js").Player[]} players
+   * @param {{x: number, y: number, w: number, h: number, hit: () => boolean}[]} targets
+   *   players and dummies
    */
-  update(dt, level, players) {
+  update(dt, level, targets) {
     this.vy = Math.min(this.vy + GRAVITY * dt, MAX_FALL_SPEED);
     this.x += this.vx * dt;
     this.y += this.vy * dt;
@@ -42,10 +43,10 @@ export class Snowball {
       this.alive = false;
       return;
     }
-    for (const player of players) {
-      if (player === this.owner || !overlaps(this, player)) continue;
-      // An invulnerable player is passed through rather than absorbing the snowball.
-      if (player.hit()) this.alive = false;
+    for (const target of targets) {
+      if (target === this.owner || !overlaps(this, target)) continue;
+      // An invulnerable target is passed through rather than absorbing the snowball.
+      if (target.hit()) this.alive = false;
       return;
     }
   }

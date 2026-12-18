@@ -2,6 +2,7 @@ import { Camera2D } from "./camera.js";
 import { Level } from "./level.js";
 import { Player } from "./player.js";
 import { Splat } from "./snowball.js";
+import { placeDummies } from "./dummy.js";
 
 const LEVEL_PATH = "assets/maps/level1.json";
 /** Tiles are this many pixels square at zoom 1. */
@@ -13,6 +14,9 @@ export const PLAYER_COLORS = [Color.new(220, 60, 60, 128), Color.new(60, 120, 23
 // A frame hitch (loading, the first frame) would otherwise move players
 // further than one cell in a step and let them pass through tiles.
 const MAX_DT = 1 / 30;
+const DUMMY_COUNT = 5;
+/** Cells kept free of dummies on either side of a spawn point. */
+const DUMMY_SPAWN_CLEARANCE = 4;
 // Outlines the hitboxes of players and snowballs with lines, drawn separately
 // from the filled boxes so a size mismatch between the two shows up.
 const SHOW_HITBOXES = true;
@@ -34,13 +38,27 @@ function outlineHitbox(camera, box) {
 }
 
 export class World {
-  /** @param {import("./controller.js").Controller[]} controllers one per player */
+  /** @param {import("./controller.js").Controller[]} controllers one per pad */
   constructor(controllers) {
+    this.allControllers = controllers;
+    /** @type {import("./controller.js").Controller[]} the pads of the players in this round */
     this.controllers = controllers;
+    /** Practice: one player against dummies instead of each other. */
+    this.practice = false;
     /** @type {import("./characterselect.js").Character[]} picked per player, used from the next reset */
     this.characters = [];
     this.camera = new Camera2D(TILE_SIZE * MAX_ZOOM, CAMERA_PADDING);
     this.reset();
+  }
+
+  /**
+   * Sets who plays; takes effect at the next reset.
+   * @param {number} playerCount
+   * @param {boolean} practice dummies to hit instead of an opponent
+   */
+  setMode(playerCount, practice) {
+    this.controllers = this.allControllers.slice(0, playerCount);
+    this.practice = practice;
   }
 
   reset() {
@@ -56,6 +74,8 @@ export class World {
     this.snowballs = [];
     /** @type {Splat[]} */
     this.splats = [];
+    /** @type {import("./dummy.js").Dummy[]} */
+    this.dummies = this.practice ? placeDummies(this.level, DUMMY_COUNT, DUMMY_SPAWN_CLEARANCE) : [];
   }
 
   update(dt) {
@@ -65,10 +85,16 @@ export class World {
       const snowball = player.update(step, this.controllers[i], this.level);
       if (snowball) thrown.push(snowball);
     });
+    for (const dummy of this.dummies) dummy.update(step);
+    const targets = [...this.players, ...this.dummies];
     for (const snowball of this.snowballs) {
-      snowball.update(step, this.level, this.players);
+      snowball.update(step, this.level, targets);
       if (!snowball.alive) this.splats.push(new Splat(snowball));
     }
+    for (const dummy of this.dummies) {
+      if (!dummy.alive) this.splats.push(new Splat(dummy));
+    }
+    this.dummies = this.dummies.filter((dummy) => dummy.alive);
     // Snowballs start moving the frame after they are thrown, so even a point-blank
     // throw is drawn at least once before it can hit.
     this.snowballs = this.snowballs.filter((snowball) => snowball.alive).concat(thrown);
@@ -77,10 +103,12 @@ export class World {
   }
 
   /**
-   * @returns {number | null} null while more than one player is alive, otherwise
-   * the index of the last player standing, or -1 if nobody is
+   * @returns {number | null} null while the round is on. Otherwise the index of
+   * the last player standing, or -1 if nobody is. In practice player 1 wins once
+   * every dummy is down.
    */
   getWinner() {
+    if (this.practice) return this.dummies.length === 0 ? 0 : null;
     const alive = this.players.filter((player) => player.alive);
     if (alive.length > 1) return null;
     return alive.length === 1 ? this.players.indexOf(alive[0]) : -1;
@@ -90,11 +118,14 @@ export class World {
     this.camera.fit(this.players, this.level);
 
     this.level.render(this.camera);
+    for (const dummy of this.dummies) dummy.render(this.camera);
     for (const player of this.players) player.render(this.camera);
     for (const snowball of this.snowballs) snowball.render(this.camera);
     for (const splat of this.splats) splat.render(this.camera);
     if (SHOW_HITBOXES) {
-      for (const box of [...this.players, ...this.snowballs]) outlineHitbox(this.camera, box);
+      for (const box of [...this.players, ...this.dummies, ...this.snowballs]) {
+        outlineHitbox(this.camera, box);
+      }
     }
   }
 }

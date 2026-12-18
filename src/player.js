@@ -1,5 +1,6 @@
 import { Snowball } from "./snowball.js";
 import { drawFrame } from "./sprite.js";
+import { drawStatus } from "./status.js";
 
 // Units are cells and seconds, y grows downwards.
 const GRAVITY = 45;
@@ -47,8 +48,12 @@ const THROW_COOLDOWN = 0.3;
 const RELOAD_TIME = 1;
 /** Seconds the player can't be hit after taking a hit. */
 const HIT_INVULNERABLE_TIME = 1;
-/** Snowballs leave from this far down the hitbox, as a fraction of its height. */
-const THROW_HEIGHT = 0.3;
+/**
+ * Snowballs leave from this far down the hitbox, as a fraction of its height.
+ * From the middle, the default arc stays within the height of a target standing
+ * on the same ground; from higher up it flies over their heads at mid range.
+ */
+const THROW_HEIGHT = 0.5;
 /** Radians above horizontal for a throw with both sticks centered. */
 const DEFAULT_THROW_ANGLE = (15 * Math.PI) / 180;
 /** How fast the box blinks while invulnerable, in blinks per second. */
@@ -69,11 +74,6 @@ const IDLE_FPS = 6;
 const RUN_FPS = 10;
 /** Below this horizontal speed, in cells per second, the idle animation plays. */
 const RUN_ANIMATION_SPEED = 0.5;
-// A downward triangle in the player's color above their head, telling players apart
-// when both picked the same character.
-const MARKER_WIDTH = 0.4;
-const MARKER_HEIGHT = 0.25;
-const MARKER_GAP = 0.15;
 
 /** Keeps edges that exactly touch a tile from counting as overlapping it. */
 const EPSILON = 0.0001;
@@ -304,9 +304,13 @@ export class Player {
       Draw.rect(r.x, r.y, r.w, r.h, this.color);
     }
 
-    const markerTop = top - MARKER_GAP - MARKER_HEIGHT;
-    this.renderMarker(camera, markerTop);
-    if (this.reloadTime > 0) this.renderReload(camera, markerTop);
+    const statusTop = drawStatus(camera, this.x + this.w / 2, top, {
+      health: this.health,
+      maxHealth: MAX_HEALTH,
+      ammo: this.snowballs,
+      maxAmmo: MAX_SNOWBALLS,
+    });
+    if (this.reloadTime > 0) this.renderReload(camera, statusTop);
   }
 
   /**
@@ -331,18 +335,6 @@ export class Player {
       drawFrame(animation, frame, r.x, r.y, r.w, r.h, mirrored);
     }
     return top;
-  }
-
-  /**
-   * @param {import("./camera.js").Camera2D} camera
-   * @param {number} top world y of the marker's top edge
-   */
-  renderMarker(camera, top) {
-    const cx = camera.toScreenX(this.x + this.w / 2);
-    const half = (MARKER_WIDTH / 2) * camera.scale;
-    const y0 = camera.toScreenY(top);
-    const y1 = camera.toScreenY(top + MARKER_HEIGHT);
-    Draw.triangle(cx - half, y0, cx + half, y0, cx, y1, this.color);
   }
 
   /**

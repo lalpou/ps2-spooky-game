@@ -4,7 +4,7 @@ import { Label } from "./ui/label.js";
 
 const TITLE_LINES = ["SNOWBALL", "FIGHT!"];
 const TITLE_SCALE = 4;
-const TITLE_TOP = 40;
+const TITLE_TOP = 24;
 const TITLE_LINE_GAP = 8;
 const TITLE_BOB_PIXELS = 4;
 const TITLE_BOB_SPEED = 2;
@@ -25,7 +25,7 @@ const groundTop = new Image("assets/pixel-platformer/terrain/snowdirt_top.png");
 const groundFill = new Image("assets/pixel-platformer/terrain/snowdirt_center.png");
 const pine = new Image("assets/pixel-platformer/ice/pine_snowy.png");
 /** Pine x positions as fractions of the screen width. */
-const PINES = [0.04, 0.28, 0.72, 0.95];
+const PINES = [0.04, 0.25, 0.75, 0.95];
 
 const CHARACTER_SCALE = 4;
 /** Character x centers as fractions of the screen width: the penguin left, the snowman right. */
