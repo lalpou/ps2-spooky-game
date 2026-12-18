@@ -320,7 +320,11 @@ function main_loop() {
   });
   trace("music");
   const now = Timer.getTime(frameTimer);
-  const dt = (now - t) / 1000000;
+  // Timer.getTime is a 32-bit signed microsecond count that flips to negative
+  // after about 36 minutes. Taking the difference as 32-bit keeps that frame's
+  // step small instead of a huge negative one, which pushed every countdown up
+  // by over an hour (players invulnerable, unable to throw or dash).
+  const dt = ((now - t) | 0) / 1000000;
   t = now;
   timed("MUSIC", () => updateSoundtrack(dt));
 
