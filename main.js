@@ -23,8 +23,19 @@ const controllerTwo = new Controller(1, 0.25);
 let music = null;
 let score = 0;
 
+// Set to false to rule out music streaming when testing on real hardware.
+const MUSIC_ENABLED = true;
+
 function playMusic(path) {
+  if (!MUSIC_ENABLED) return;
   if (music) music.free();
+  music = null;
+  // Athena's stream loader doesn't check fopen() for null, so a missing file
+  // crashes the EE instead of throwing a JS error.
+  if (!std.exists(path)) {
+    console.log(`Music not found: ${path}`);
+    return;
+  }
   music = Sound.Stream(path);
   music.loop = true;
   music.play();
