@@ -64,6 +64,7 @@ function playMusic(path) {
     console.log(`Music not found: ${path}`);
     return;
   }
+  frameEvents.push("SONG");
   music = Sound.Stream(path);
   // Reading a WAV stream's length pauses and restarts it, so it is read once
   // here, before playing, and the song's end is timed from it.
@@ -215,6 +216,72 @@ const fpsLabel = new Label("", { color: Color.new(255, 255, 255, 128) });
 let fpsFrames = 0;
 let fpsTime = 0;
 
+// Logs every frame slower than SLOW_FRAME_MS to the console, and shows the latest
+// one on screen, to find what makes the music stream stutter.
+const SHOW_SLOW_FRAMES = false;
+/** audsrv's buffer holds about 107 ms of music; frames well under that are harmless. */
+const SLOW_FRAME_MS = 40;
+const slowLabel = new Label("", { color: Color.new(255, 120, 120, 128) });
+const slowDetailLabel = new Label("", { color: Color.new(255, 120, 120, 128) });
+let slowFrameCount = 0;
+/** @type {string[]} what happened this frame beyond the usual update and draw */
+let frameEvents = [];
+/** @type {Record<string, number>} microseconds per part of this frame */
+let frameParts = {};
+
+/**
+ * Runs fn and adds its time to this frame's part called name.
+ * @template T
+ * @param {string} name
+ * @param {() => T} fn
+ * @returns {T}
+ */
+function timed(name, fn) {
+  const start = Timer.getTime(frameTimer);
+  const result = fn();
+  frameParts[name] = (frameParts[name] ?? 0) + Timer.getTime(frameTimer) - start;
+  return result;
+}
+
+const toMs = (us) => Math.round(us / 1000);
+
+/** @param {number} state @param {number} totalUs @param {number} flipUs */
+function logFrame(state, totalUs, flipUs) {
+  if (SHOW_SLOW_FRAMES && toMs(totalUs) >= SLOW_FRAME_MS) {
+    slowFrameCount++;
+    const measured = Object.values(frameParts).reduce((sum, us) => sum + us, 0);
+    frameParts.OTHER = totalUs - flipUs - measured;
+    const parts = Object.entries(frameParts)
+      .map(([name, us]) => `${name} ${toMs(us)}`)
+      .join(" ");
+    const effects =
+      state === 1
+        ? ` SNOWBALLS ${world.snowballs.length} SPLATS ${world.splats.length}` +
+          ` TRAIL ${world.players.reduce((sum, p) => sum + (p.dashTrail?.length ?? 0), 0)}`
+        : "";
+    const events = frameEvents.length ? ` [${frameEvents.join(", ")}]` : "";
+    console.log(
+      `SLOW FRAME ${toMs(totalUs)} ms: ${parts} FLIP ${toMs(flipUs)}; SCREEN ${state}${effects}${events}`,
+    );
+    // The screen fits about 37 characters, so it only names the parts that took real time.
+    const bigParts = Object.entries(frameParts)
+      .filter(([, us]) => toMs(us) >= 2)
+      .map(([name, us]) => `${name} ${toMs(us)}`)
+      .join(" ");
+    slowLabel.text = `SLOW ${slowFrameCount}: ${toMs(totalUs)}MS ${bigParts}`;
+    slowDetailLabel.text = frameEvents.length ? frameEvents.join(" ") : `SCREEN ${state}${effects}`;
+  }
+  frameEvents = [];
+  frameParts = {};
+}
+
+function renderSlowFrames() {
+  if (slowFrameCount === 0) return;
+  const lineHeight = slowLabel.size.height + 4;
+  slowLabel.render(margin, canvas.height - margin - lineHeight * 2);
+  slowDetailLabel.render(margin, canvas.height - margin - lineHeight);
+}
+
 function renderFps(dt) {
   fpsFrames++;
   fpsTime += dt;
@@ -236,16 +303,20 @@ while (true) {
 }
 
 function main_loop() {
-  for (const controller of controllers) controller.update();
+  const frameStart = Timer.getTime(frameTimer);
+  timed("PADS", () => {
+    for (const controller of controllers) controller.update();
+  });
   const now = Timer.getTime(frameTimer);
   const dt = (now - t) / 1000000;
   t = now;
-  updateSoundtrack(dt);
+  timed("MUSIC", () => updateSoundtrack(dt));
 
   const state = gamestate.getState();
   Screen.clear(state === 1 ? GAME_BACKGROUND : undefined);
   const gameStateChanged = state !== lastState;
   lastState = state;
+  if (gameStateChanged) frameEvents.push(`NEW SCREEN ${state}`);
   switch (state) {
     case 0:
       titleScreen.update(dt);
@@ -255,12 +326,12 @@ function main_loop() {
       break;
     case 1:
       if (gameStateChanged) {
-        world.startMatch();
+        timed("START", () => world.startMatch());
         score = 0;
         roundOver = null;
       }
-      world.update(dt);
-      world.render();
+      timed("UPDATE", () => world.update(dt));
+      timed("DRAW", () => world.render());
       if (SHOW_INPUT_READOUT) renderInputReadout();
       if (roundOver) {
         roundOver.label.render(
@@ -271,7 +342,10 @@ function main_loop() {
         if (roundOver.time <= 0) {
           roundOver = null;
           if (world.getMatchWinner() !== null) gamestate.setState(2);
-          else world.nextRound();
+          else {
+            frameEvents.push("NEXT ROUND");
+            timed("START", () => world.nextRound());
+          }
         }
       } else {
         const winner = world.getWinner();
@@ -280,6 +354,7 @@ function main_loop() {
         } else if (winner !== null) {
           world.scoreRound(winner);
           const text = winner >= 0 ? `PLAYER ${winner + 1} SCORES!` : "DRAW!";
+          frameEvents.push("BANNER");
           roundOver = {
             time: ROUND_OVER_TIME,
             label: new Label(text, { scale: 2 }),
@@ -345,5 +420,9 @@ function main_loop() {
   }
 
   if (SHOW_FPS) renderFps(dt);
+  if (SHOW_SLOW_FRAMES) renderSlowFrames();
+  const flipStart = Timer.getTime(frameTimer);
   Screen.flip();
+  const frameEnd = Timer.getTime(frameTimer);
+  logFrame(state, frameEnd - frameStart, frameEnd - flipStart);
 }
