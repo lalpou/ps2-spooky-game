@@ -10,7 +10,10 @@ const TILE_SIZE = 16;
 /** Closest the camera zooms in on the players; fully zoomed out it shows the whole level. */
 const MAX_ZOOM = 2;
 const CAMERA_PADDING = 3;
-export const PLAYER_COLORS = [Color.new(220, 60, 60, 128), Color.new(60, 120, 230, 128)];
+export const PLAYER_COLORS = [
+  Color.new(220, 60, 60, 128),
+  Color.new(60, 120, 230, 128),
+];
 // A frame hitch (loading, the first frame) would otherwise move players
 // further than one cell in a step and let them pass through tiles.
 const MAX_DT = 1 / 30;
@@ -75,7 +78,9 @@ export class World {
     /** @type {Splat[]} */
     this.splats = [];
     /** @type {import("./dummy.js").Dummy[]} */
-    this.dummies = this.practice ? placeDummies(this.level, DUMMY_COUNT, DUMMY_SPAWN_CLEARANCE) : [];
+    this.dummies = this.practice
+      ? placeDummies(this.level, DUMMY_COUNT, DUMMY_SPAWN_CLEARANCE)
+      : [];
   }
 
   update(dt) {
@@ -97,7 +102,9 @@ export class World {
     this.dummies = this.dummies.filter((dummy) => dummy.alive);
     // Snowballs start moving the frame after they are thrown, so even a point-blank
     // throw is drawn at least once before it can hit.
-    this.snowballs = this.snowballs.filter((snowball) => snowball.alive).concat(thrown);
+    this.snowballs = this.snowballs
+      .filter((snowball) => snowball.alive)
+      .concat(thrown);
     for (const splat of this.splats) splat.update(step);
     this.splats = this.splats.filter((splat) => splat.alive);
   }
