@@ -2,25 +2,46 @@ import { Camera2D } from "./camera.js";
 import { Level } from "./level.js";
 import { Player } from "./player.js";
 
-const CAMERA_MAX_SCALE = 32;
+/** Tiles are drawn this many pixels square, and the level is as many tiles as fit the screen. */
+const TILE_SIZE = 16;
 const CAMERA_PADDING = 3;
-const LEVEL_WIDTH = 48;
-const LEVEL_HEIGHT = 20;
 const PLAYER_COLORS = [Color.new(220, 60, 60, 128), Color.new(60, 120, 230, 128)];
 // A frame hitch (loading, the first frame) would otherwise move players
 // further than one cell in a step and let them pass through tiles.
 const MAX_DT = 1 / 30;
+// Outlines the hitboxes of players and snowballs with lines, drawn separately
+// from the filled boxes so a size mismatch between the two shows up.
+const SHOW_HITBOXES = true;
+const HITBOX_COLOR = Color.new(0, 255, 0, 128);
+
+/**
+ * @param {import("./camera.js").Camera2D} camera
+ * @param {{x: number, y: number, w: number, h: number}} box world rect in cells
+ */
+function outlineHitbox(camera, box) {
+  const x0 = camera.toScreenX(box.x);
+  const y0 = camera.toScreenY(box.y);
+  const x1 = camera.toScreenX(box.x + box.w) - 1;
+  const y1 = camera.toScreenY(box.y + box.h) - 1;
+  Draw.line(x0, y0, x1, y0, HITBOX_COLOR);
+  Draw.line(x1, y0, x1, y1, HITBOX_COLOR);
+  Draw.line(x1, y1, x0, y1, HITBOX_COLOR);
+  Draw.line(x0, y1, x0, y0, HITBOX_COLOR);
+}
 
 export class World {
   /** @param {import("./controller.js").Controller[]} controllers one per player */
   constructor(controllers) {
     this.controllers = controllers;
-    this.camera = new Camera2D(CAMERA_MAX_SCALE, CAMERA_PADDING);
+    this.camera = new Camera2D(TILE_SIZE, CAMERA_PADDING);
+    const { width, height } = Screen.getMode();
+    this.levelWidth = Math.floor(width / TILE_SIZE);
+    this.levelHeight = Math.floor(height / TILE_SIZE);
     this.reset();
   }
 
   reset() {
-    this.level = new Level(LEVEL_WIDTH, LEVEL_HEIGHT);
+    this.level = new Level(this.levelWidth, this.levelHeight);
     this.players = this.controllers.map((_, i) => {
       const spawn = this.level.spawns[i];
       return new Player(spawn.x, spawn.y, PLAYER_COLORS[i]);
@@ -55,5 +76,8 @@ export class World {
     this.level.render(this.camera);
     for (const player of this.players) player.render(this.camera);
     for (const snowball of this.snowballs) snowball.render(this.camera);
+    if (SHOW_HITBOXES) {
+      for (const box of [...this.players, ...this.snowballs]) outlineHitbox(this.camera, box);
+    }
   }
 }

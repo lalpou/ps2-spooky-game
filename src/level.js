@@ -1,7 +1,8 @@
 /** Keeps edges that exactly touch a tile from counting as overlapping it. */
 const EPSILON = 0.0001;
 const TILE_COLOR = Color.new(110, 110, 130, 128);
-const BLOCK_COUNT = 40;
+/** Cells per random block, so bigger levels get proportionally more blocks. */
+const CELLS_PER_BLOCK = 24;
 const MAX_BLOCK_WIDTH = 4;
 const MAX_BLOCK_HEIGHT = 2;
 /** Cells kept free of random blocks around the spawn points, in the bottom-left corner. */
@@ -38,7 +39,8 @@ export class Level {
       this.setSolid(width - 1, y);
     }
 
-    for (let i = 0; i < BLOCK_COUNT; i++) {
+    const blockCount = Math.round((width * height) / CELLS_PER_BLOCK);
+    for (let i = 0; i < blockCount; i++) {
       const w = randomInt(1, MAX_BLOCK_WIDTH);
       const h = randomInt(1, MAX_BLOCK_HEIGHT);
       const bx = randomInt(1, width - 1 - w);

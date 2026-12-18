@@ -1,8 +1,9 @@
-const SPEED = 14;
-// About 17 cells of range at 45°, 5 cells thrown flat.
-const GRAVITY = 12;
+const SPEED = 18;
+// Scaled with SPEED² so the arcs keep their shape and range, about 17 cells at 45°
+// and 5 thrown flat, and are only flown faster.
+const GRAVITY = 20;
 // Keeps a long fall from moving more than a cell per step and passing through tiles.
-const MAX_FALL_SPEED = 20;
+const MAX_FALL_SPEED = 25;
 const SIZE = 0.25;
 const COLOR = Color.new(240, 240, 255, 128);
 

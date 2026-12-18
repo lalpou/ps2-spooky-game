@@ -7,14 +7,27 @@ const RUN_SPEED = 7;
 const CROUCH_SPEED = 3.5;
 const GROUND_ACCEL = 60;
 const AIR_ACCEL = 35;
-// Peak height is JUMP_SPEED² / (2 * GRAVITY), about 2.5 cells.
-const JUMP_SPEED = 15;
+/** Peak of a held ground jump, in cells. */
+const JUMP_HEIGHT = 2.5;
+/** Height an air jump adds from the top of the first one, in cells. */
+const AIR_JUMP_HEIGHT = 1;
 /** Upward speed is multiplied by this when jump is released early, for short hops. */
 const JUMP_CUT = 0.4;
 /** Extra jumps allowed before landing again. */
 const AIR_JUMPS = 1;
-/** Air jumps are a bit weaker, about 1.9 cells high. */
-const AIR_JUMP_SPEED = 13;
+/** Frame length the jump speeds are tuned for: the game runs vsynced at 60 fps. */
+const FRAME_TIME = 1 / 60;
+
+/**
+ * Launch speed that peaks at `height`. Each frame adds gravity before moving,
+ * which lands v * FRAME_TIME / 2 short of the ideal v² / 2g, so that is added back.
+ */
+const launchSpeed = (height) => {
+  const half = (GRAVITY * FRAME_TIME) / 2;
+  return half + Math.sqrt(half * half + 2 * GRAVITY * height);
+};
+const JUMP_SPEED = launchSpeed(JUMP_HEIGHT);
+const AIR_JUMP_SPEED = launchSpeed(AIR_JUMP_HEIGHT);
 /** Seconds after walking off a ledge during which a jump still counts. */
 const COYOTE_TIME = 0.1;
 /** Seconds a jump press is remembered before landing. */
@@ -29,8 +42,8 @@ const DODGE_COOLDOWN = 0.6;
 export const MAX_HEALTH = 3;
 export const MAX_SNOWBALLS = 3;
 const THROW_COOLDOWN = 0.3;
-/** Seconds of crouching without moving that refill all snowballs. */
-const REFILL_TIME = 1;
+/** Seconds Square has to be held, crouched on the ground, to refill all snowballs. */
+const RELOAD_TIME = 1;
 /** Seconds the player can't be hit after taking a hit. */
 const HIT_INVULNERABLE_TIME = 1;
 /** Snowballs leave from this far down the hitbox, as a fraction of its height. */
@@ -39,6 +52,13 @@ const THROW_HEIGHT = 0.3;
 const DEFAULT_THROW_ANGLE = (15 * Math.PI) / 180;
 /** How fast the box blinks while invulnerable, in blinks per second. */
 const BLINK_RATE = 10;
+
+// Reload progress: a pie that fills clockwise from the top, above the player's head.
+const RELOAD_RADIUS = 0.25;
+const RELOAD_GAP = 0.2;
+const RELOAD_SEGMENTS = 16;
+const RELOAD_FILL_COLOR = Color.new(240, 240, 255, 128);
+const RELOAD_RING_COLOR = Color.new(255, 255, 255, 128);
 
 /** Keeps edges that exactly touch a tile from counting as overlapping it. */
 const EPSILON = 0.0001;
@@ -82,7 +102,7 @@ export class Player {
     this.health = MAX_HEALTH;
     this.snowballs = MAX_SNOWBALLS;
     this.throwCooldown = 0;
-    this.refillTime = 0;
+    this.reloadTime = 0;
   }
 
   get alive() {
@@ -106,12 +126,14 @@ export class Player {
     this.invulnerableTime = countDown(this.invulnerableTime, dt);
     this.throwCooldown = countDown(this.throwCooldown, dt);
 
-    this.updateCrouch(controller.isDownHeld() && this.grounded, level);
+    const reloading =
+      pad.pressed(Pads.SQUARE) && this.grounded && this.snowballs < MAX_SNOWBALLS;
+    this.updateCrouch((controller.isDownHeld() || reloading) && this.grounded, level);
 
-    const moveX = controller.getMoveX();
+    const moveX = reloading ? 0 : controller.getMoveX();
     if (moveX !== 0) this.facing = moveX > 0 ? 1 : -1;
 
-    if (pad.justPressed(Pads.L2) && this.dodgeCooldown === 0) {
+    if (!reloading && pad.justPressed(Pads.L2) && this.dodgeCooldown === 0) {
       this.dodgeTime = DODGE_TIME;
       this.dodgeCooldown = DODGE_COOLDOWN;
       this.invulnerableTime = Math.max(this.invulnerableTime, DODGE_INVULNERABLE_TIME);
@@ -123,20 +145,19 @@ export class Player {
     } else {
       const accel = this.grounded ? GROUND_ACCEL : AIR_ACCEL;
       const speed = this.crouching ? CROUCH_SPEED : RUN_SPEED;
-      this.vx = approach(this.vx, moveX * speed, accel * dt);
-      this.updateJump(dt, pad);
+      this.vx = reloading ? 0 : approach(this.vx, moveX * speed, accel * dt);
+      if (!reloading) this.updateJump(dt, pad);
       this.vy = Math.min(this.vy + GRAVITY * dt, MAX_FALL_SPEED);
     }
 
     this.moveX(this.vx * dt, level);
     this.moveY(this.vy * dt, level);
 
-    // No input as well as no speed, so pushing into a wall doesn't count as standing still.
-    const standingStill = this.crouching && this.grounded && moveX === 0 && this.vx === 0;
-    this.refillTime = standingStill ? this.refillTime + dt : 0;
-    if (this.refillTime >= REFILL_TIME) {
+    // Letting go of Square before the time is up loses the progress.
+    this.reloadTime = reloading ? this.reloadTime + dt : 0;
+    if (this.reloadTime >= RELOAD_TIME) {
       this.snowballs = MAX_SNOWBALLS;
-      this.refillTime = 0;
+      this.reloadTime = 0;
     }
 
     if (pad.justPressed(Pads.R2)) {
@@ -249,9 +270,30 @@ export class Player {
 
   /** @param {import("./camera.js").Camera2D} camera */
   render(camera) {
+    if (this.reloadTime > 0) this.renderReload(camera);
     const blinkedOut = Math.floor(this.invulnerableTime * BLINK_RATE * 2) % 2 === 1;
     if (blinkedOut) return;
     const r = camera.toScreenRect(this.x, this.y, this.w, this.h);
     Draw.rect(r.x, r.y, r.w, r.h, this.color);
+  }
+
+  /** @param {import("./camera.js").Camera2D} camera */
+  renderReload(camera) {
+    const cx = camera.toScreenX(this.x + this.w / 2);
+    const cy = camera.toScreenY(this.y - RELOAD_GAP - RELOAD_RADIUS);
+    const radius = Math.max(2, RELOAD_RADIUS * camera.scale);
+    const progress = Math.min(1, this.reloadTime / RELOAD_TIME);
+    const segments = Math.ceil(progress * RELOAD_SEGMENTS);
+    const pointAt = (fraction) => {
+      const angle = fraction * Math.PI * 2 - Math.PI / 2;
+      return { x: cx + Math.cos(angle) * radius, y: cy + Math.sin(angle) * radius };
+    };
+    let from = pointAt(0);
+    for (let i = 1; i <= segments; i++) {
+      const to = pointAt(Math.min(progress, i / RELOAD_SEGMENTS));
+      Draw.triangle(cx, cy, from.x, from.y, to.x, to.y, RELOAD_FILL_COLOR);
+      from = to;
+    }
+    Draw.circle(cx, cy, radius, RELOAD_RING_COLOR, false);
   }
 }
