@@ -1,0 +1,211 @@
+// Gameplay events and state snapshots in debug.log, so a bug seen on the console
+// (hits not landing, players stuck) can be traced afterwards from the file.
+import { log, logMemory } from "./debuglog.js";
+import { DODGE_INVULNERABLE_TIME } from "./player.js";
+
+/** Seconds of play between two snapshots of every player and snowball. */
+const SNAPSHOT_INTERVAL = 5;
+/** Frame times outside this range are logged as they happen. */
+const MIN_NORMAL_DT = 0.001;
+const MAX_NORMAL_DT = 0.1;
+/** A snowball still flying after this many seconds is logged once. */
+const LONG_FLIGHT = 5;
+const PLAYER_NUMBERS = ["x", "y", "w", "h", "vx", "vy", "health", "invulnerableTime", "throwCooldown", "dodgeCooldown"];
+
+/** @param {number} value */
+const num = (value) => (Number.isFinite(value) ? value.toFixed(2) : String(value));
+
+/** @param {{x: number, y: number, w: number, h: number}} box */
+const describeBox = (box) => `x=${num(box.x)} y=${num(box.y)} w=${num(box.w)} h=${num(box.h)}`;
+
+/**
+ * Distance between the edges of two boxes, 0 when they overlap.
+ * @param {{x: number, y: number, w: number, h: number}} a
+ * @param {{x: number, y: number, w: number, h: number}} b
+ */
+function gap(a, b) {
+  const dx = Math.max(a.x - (b.x + b.w), b.x - (a.x + a.w), 0);
+  const dy = Math.max(a.y - (b.y + b.h), b.y - (a.y + a.h), 0);
+  return Math.hypot(dx, dy);
+}
+
+/** The same test the snowball uses for a hit. */
+const overlaps = (a, b) =>
+  a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+
+/**
+ * @param {import("./player.js").Player} player
+ * @param {number} index
+ */
+function describePlayer(player, index) {
+  return (
+    `P${index + 1} ${describeBox(player)} vx=${num(player.vx)} vy=${num(player.vy)}` +
+    ` hp=${num(player.health)} alive=${player.alive}` +
+    ` inv=${num(player.invulnerableTime)} throwCd=${num(player.throwCooldown)}` +
+    ` dodgeCd=${num(player.dodgeCooldown)} balls=${player.snowballs}` +
+    ` grounded=${player.grounded} crouch=${player.crouching}`
+  );
+}
+
+/**
+ * @typedef {object} Flight
+ * @property {number} id
+ * @property {number} thrower index of the player who threw it
+ * @property {number} age seconds in the air
+ * @property {number[]} closest smallest gap to each player so far
+ * @property {boolean[]} overlapped whether it ever overlapped each player, as the hit test sees it
+ * @property {boolean} warned
+ */
+
+export class Telemetry {
+  constructor() {
+    /** @type {Map<import("./snowball.js").Snowball, Flight>} */
+    this.flights = new Map();
+    this.nextId = 1;
+    this.startRound();
+  }
+
+  startRound() {
+    this.flights.clear();
+    this.snapshotTime = 0;
+    this.minDt = Infinity;
+    this.maxDt = 0;
+    this.frames = 0;
+    this.counts = { throws: 0, hits: 0, refused: 0, tiles: 0, fell: 0 };
+    /** @type {Set<string>} anomalies already logged this round */
+    this.warned = new Set();
+  }
+
+  /** @param {import("./world.js").World} world */
+  roundStart(world) {
+    this.startRound();
+    const characters = world.players.map((p, i) => `P${i + 1}=${p.character?.name ?? "box"}`);
+    log(
+      `ROUND START map=${world.mapPath} practice=${world.practice}` +
+        ` wins=${world.roundWins.join("-")} ${characters.join(" ")}`,
+    );
+    logMemory();
+    this.snapshot(world.players, []);
+  }
+
+  /**
+   * @param {number} winner index from getWinner, -1 for a draw
+   * @param {import("./player.js").Player[]} players
+   */
+  roundEnd(winner, players) {
+    const counts = Object.entries(this.counts).map(([name, n]) => `${name}=${n}`).join(" ");
+    log(`ROUND END winner=${winner >= 0 ? `P${winner + 1}` : "none"} ${counts}`);
+    players.forEach((player, i) => log(describePlayer(player, i)));
+  }
+
+  /**
+   * Call every world update, with the frame time before it is clamped.
+   * @param {number} dt seconds
+   * @param {import("./player.js").Player[]} players
+   * @param {import("./snowball.js").Snowball[]} snowballs
+   */
+  frame(dt, players, snowballs) {
+    this.frames++;
+    if (!(dt >= MIN_NORMAL_DT && dt <= MAX_NORMAL_DT)) log(`DT unusual frame time ${dt}`);
+    if (dt < this.minDt) this.minDt = dt;
+    if (dt > this.maxDt) this.maxDt = dt;
+    players.forEach((player, i) => this.checkPlayer(player, i));
+    this.snapshotTime += Number.isFinite(dt) && dt > 0 ? dt : 0;
+    if (this.snapshotTime >= SNAPSHOT_INTERVAL) {
+      this.snapshotTime = 0;
+      this.snapshot(players, snowballs);
+    }
+  }
+
+  /**
+   * @param {import("./player.js").Player} player
+   * @param {number} index
+   */
+  checkPlayer(player, index) {
+    const broken = PLAYER_NUMBERS.filter((key) => !Number.isFinite(player[key]));
+    if (broken.length) this.warnOnce(`P${index + 1} nan`, `not a number: ${broken.join(", ")}; ${describePlayer(player, index)}`);
+    if (player.invulnerableTime > DODGE_INVULNERABLE_TIME) {
+      this.warnOnce(`P${index + 1} inv`, `invulnerable longer than a dodge; ${describePlayer(player, index)}`);
+    }
+  }
+
+  /** @param {string} key @param {string} message */
+  warnOnce(key, message) {
+    if (this.warned.has(key)) return;
+    this.warned.add(key);
+    log(`WARN ${message}`);
+  }
+
+  /**
+   * @param {import("./player.js").Player[]} players
+   * @param {import("./snowball.js").Snowball[]} snowballs
+   */
+  snapshot(players, snowballs) {
+    const counts = Object.entries(this.counts).map(([name, n]) => `${name}=${n}`).join(" ");
+    log(
+      `SNAPSHOT frames=${this.frames} dt=${this.frames ? `${num(this.minDt)}..${num(this.maxDt)}` : "-"}` +
+        ` snowballs=${snowballs.length} ${counts}`,
+    );
+    players.forEach((player, i) => log(`  ${describePlayer(player, i)}`));
+    for (const snowball of snowballs) {
+      const flight = this.flights.get(snowball);
+      log(`  ball #${flight?.id ?? "?"} ${describeBox(snowball)} vx=${num(snowball.vx)} vy=${num(snowball.vy)} age=${num(flight?.age ?? NaN)}`);
+    }
+    this.frames = 0;
+    this.minDt = Infinity;
+    this.maxDt = 0;
+  }
+
+  /**
+   * @param {import("./snowball.js").Snowball} snowball
+   * @param {import("./player.js").Player[]} players
+   */
+  thrown(snowball, players) {
+    const thrower = players.indexOf(snowball.owner);
+    const flight = { id: this.nextId++, thrower, age: 0, closest: players.map(() => Infinity), overlapped: players.map(() => false), warned: false };
+    this.flights.set(snowball, flight);
+    this.counts.throws++;
+    log(
+      `THROW #${flight.id} by P${thrower + 1} ${describeBox(snowball)}` +
+        ` vx=${num(snowball.vx)} vy=${num(snowball.vy)} balls left=${snowball.owner.snowballs}`,
+    );
+  }
+
+  /**
+   * Call after the snowball has moved this frame, whether or not it is still alive.
+   * @param {import("./snowball.js").Snowball} snowball
+   * @param {import("./player.js").Player[]} players
+   * @param {number} dt seconds
+   */
+  track(snowball, players, dt) {
+    const flight = this.flights.get(snowball);
+    if (!flight) return;
+    flight.age += dt;
+    players.forEach((player, i) => {
+      flight.closest[i] = Math.min(flight.closest[i], gap(snowball, player));
+      if (overlaps(snowball, player)) flight.overlapped[i] = true;
+    });
+    if (!flight.warned && (flight.age > LONG_FLIGHT || !Number.isFinite(snowball.x + snowball.y))) {
+      flight.warned = true;
+      log(`WARN ball #${flight.id} still flying after ${num(flight.age)} s ${describeBox(snowball)} vx=${num(snowball.vx)} vy=${num(snowball.vy)}`);
+    }
+    if (snowball.alive) return;
+    this.flights.delete(snowball);
+    this.counts[snowball.endedBy === "hit" ? "hits" : snowball.endedBy === "fell" ? "fell" : "tiles"]++;
+    this.counts.refused += snowball.refusedBy.size;
+    const target = snowball.hitTarget ? `P${players.indexOf(snowball.hitTarget) + 1}` : "-";
+    const health = snowball.hitTarget ? ` hp now=${num(snowball.hitTarget.health)}` : "";
+    const refused = [...snowball.refusedBy]
+      .map((p) => `P${players.indexOf(p) + 1}(inv=${num(p.invulnerableTime)} alive=${p.alive})`)
+      .join(",");
+    const closest = flight.closest.map((g, i) => `P${i + 1}=${num(g)}`).join(" ");
+    log(
+      `BALL END #${flight.id} by P${flight.thrower + 1} ${snowball.endedBy} target=${target}${health}` +
+        ` age=${num(flight.age)} at ${describeBox(snowball)} closest ${closest}` +
+        (refused ? ` refused by ${refused}` : ""),
+    );
+    if (snowball.endedBy !== "hit" && !refused && flight.overlapped.some((hit, i) => hit && i !== flight.thrower)) {
+      log(`WARN ball #${flight.id} overlapped a player but neither hit nor was refused`);
+    }
+  }
+}

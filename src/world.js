@@ -4,6 +4,7 @@ import { Player } from "./player.js";
 import { Splash, Splat } from "./snowball.js";
 import { renderHud } from "./hud.js";
 import { CHARACTERS } from "./characterselect.js";
+import { Telemetry } from "./telemetry.js";
 
 const MAP_PATHS = [
   "assets/maps/level1.json",
@@ -92,6 +93,7 @@ export class World {
     this.characters = [];
     this.camera = new Camera2D(TILE_SIZE * MAX_ZOOM, CAMERA_PADDING);
     this.hitSound = Sound.Sfx(HIT_SOUND_PATH);
+    this.telemetry = new Telemetry();
     /**
      * Every map, loaded up front: reading from the disc while the soundtrack
      * streams can starve the stream and make it stutter.
@@ -173,13 +175,18 @@ export class World {
 
   update(dt) {
     const step = Math.min(dt, MAX_DT);
+    this.telemetry.frame(dt, this.players, this.snowballs);
     const thrown = [];
     this.players.forEach((player, i) => {
       const snowball = player.update(step, this.controllers[i] ?? IDLE_CONTROLLER, this.level);
-      if (snowball) thrown.push(snowball);
+      if (snowball) {
+        thrown.push(snowball);
+        this.telemetry.thrown(snowball, this.players);
+      }
     });
     for (const snowball of this.snowballs) {
       snowball.update(step, this.level, this.players);
+      this.telemetry.track(snowball, this.players, step);
       if (!snowball.alive) {
         this.splats.push(new Splat(snowball));
         if (snowball.hitTarget) {

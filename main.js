@@ -348,6 +348,7 @@ function main_loop() {
     case 1:
       if (gameStateChanged) {
         timed("START", () => world.startMatch());
+        world.telemetry.roundStart(world);
         score = 0;
         roundOver = null;
       }
@@ -366,10 +367,12 @@ function main_loop() {
           else {
             frameEvents.push("NEXT ROUND");
             timed("START", () => world.nextRound());
+            world.telemetry.roundStart(world);
           }
         }
       } else {
         const winner = world.getWinner();
+        if (winner !== null) world.telemetry.roundEnd(winner, world.players);
         if (winner !== null && world.practice) {
           gamestate.setState(2);
         } else if (winner !== null) {

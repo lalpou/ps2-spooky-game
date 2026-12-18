@@ -37,7 +37,7 @@ function safe(read) {
   }
 }
 
-function logMemory() {
+export function logMemory() {
   log(`RAM ${safe(() => System.getMemoryStats())}`);
   log(`VRAM used ${safe(() => Screen.getMemoryStats())} of ${safe(() => Screen.getMemoryStats(Screen.VRAM_SIZE))}`);
 }

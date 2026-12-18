@@ -53,6 +53,10 @@ export class Snowball {
     this.leftOwner = false;
     /** What it hit, so the world can splash it; stays null when it hits a tile. */
     this.hitTarget = null;
+    /** @type {"tile" | "fell" | "hit" | null} why it stopped, for the debug log */
+    this.endedBy = null;
+    /** @type {Set<object>} targets it overlapped that turned the hit down, for the debug log */
+    this.refusedBy = new Set();
     this.alive = true;
   }
 
@@ -66,11 +70,14 @@ export class Snowball {
     this.vy = Math.min(this.vy + GRAVITY * dt, MAX_FALL_SPEED);
     this.x += this.vx * dt;
     this.y += this.vy * dt;
-    if (
-      this.y >= level.height ||
-      level.overlapsSolid(this.x, this.y, this.w, this.h)
-    ) {
+    if (this.y >= level.height) {
       this.alive = false;
+      this.endedBy = "fell";
+      return;
+    }
+    if (level.overlapsSolid(this.x, this.y, this.w, this.h)) {
+      this.alive = false;
+      this.endedBy = "tile";
       return;
     }
     if (!this.leftOwner && !overlaps(this, this.owner)) this.leftOwner = true;
@@ -80,7 +87,10 @@ export class Snowball {
       // An invulnerable target is passed through rather than absorbing the snowball.
       if (target.hit(DAMAGE)) {
         this.alive = false;
+        this.endedBy = "hit";
         this.hitTarget = target;
+      } else {
+        this.refusedBy.add(target);
       }
       return;
     }

@@ -63,7 +63,7 @@ const JUMP_BUFFER = 0.1;
 const DODGE_SPEED = 16;
 const DODGE_TIME = 0.15;
 /** Seconds the player can't be hit, counted from the start of a dodge. */
-const DODGE_INVULNERABLE_TIME = 0.3;
+export const DODGE_INVULNERABLE_TIME = 0.3;
 const DODGE_COOLDOWN = 2;
 /** Recharge bar under the feet while the dash cools down, in cells. */
 const DASH_BAR = { width: 0.9, height: 0.12, gap: 0.1 };
