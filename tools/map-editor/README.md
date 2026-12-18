@@ -44,6 +44,18 @@ Sprites bigger or smaller than one cell (most Christmas props) are centred on th
 
 The palette's **christmas** and **christmas tiles** sections come from `assets/christmas/spritesheet_all.png`, drawn at 32 px per cell, so a 64×96 pine is 2×3 cells. Animated props (Christmas tree, fireplace, candles, bells, garlands and so on) show their first frame here and animate in the game.
 
+**Pickups** (their own palette section) are collected by touching them in the game and never block anyone. Ornaments come back 15 seconds after being taken; hearts come back next round. Like decorations they go on the Back layer.
+
+| Pickup | Effect |
+|---|---|
+| Gold ornament | Speed for 5 s: runs 40% faster and reloads in half the time |
+| Purple ornament | The snowballs in hand turn to poison: 20% less damage on hit, then 2 damage a second for 5 s |
+| Red ornament | The snowballs in hand turn to fire, the same as poison |
+| Heart | 50 health back, up to 100 |
+| Blue and green ornaments | No effect yet |
+
+A new poison or fire hit restarts its 5 seconds. Penguins take double poison damage and snowmen double fire damage. The effects live in `src/pickups.js` and `src/player.js`.
+
 **Background** in the toolbar picks an image from `assets/backgrounds/` to draw behind the level; "sky colour" means none. Each background there is one scene's parallax layers flattened into a single 576×324 image.
 
 ## Map format

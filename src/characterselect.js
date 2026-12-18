@@ -15,6 +15,7 @@ const IDLE_FPS = 6;
  * @property {Animation} run
  * @property {{idle: Animation, run: Animation}} flash white silhouettes of idle and run, for hits
  * @property {{r: number, g: number, b: number}} dashTint dash afterimage tint, 128 per channel is unchanged
+ * @property {"poison" | "fire"} weakTo takes double damage ticks from this status
  */
 
 const sheet = (path, frames, w, h) => ({ image: new Image(path), frames, w, h });
@@ -25,6 +26,7 @@ const flashSheet = (path, frames, w, h) => sheet(path.replace(/[^/]*$/, "flash/$
 export const CHARACTERS = [
   {
     name: "PENGUIN",
+    weakTo: "poison",
     dashTint: { r: 150, g: 220, b: 255 },
     idle: sheet("assets/snowpack/Players/Penguin/PenguinIdleAnim.png", 4, 16, 16),
     run: sheet("assets/snowpack/Players/Penguin/PenguinRunAnim.png", 4, 16, 18),
@@ -35,6 +37,7 @@ export const CHARACTERS = [
   },
   {
     name: "SNOWMAN",
+    weakTo: "fire",
     dashTint: { r: 120, g: 128, b: 140 },
     idle: sheet("assets/snowpack/Players/SnowMan/SnowManIdle.png", 4, 16, 16),
     run: sheet("assets/snowpack/Players/SnowMan/SnowManRun.png", 4, 16, 18),

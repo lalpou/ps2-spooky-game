@@ -1,6 +1,7 @@
 import { Snowball } from "./snowball.js";
 import { drawFrame } from "./sprite.js";
 import { drawStatus } from "./status.js";
+import { STATUS_TIME, EFFECT_COLORS, EFFECT_TINTS } from "./pickups.js";
 
 // Units are cells and seconds, y grows downwards.
 // Movement feel: everything that decides how snappy running and jumping are.
@@ -80,6 +81,21 @@ export const MAX_SNOWBALLS = 3;
 const THROW_COOLDOWN = 0.3;
 /** Seconds Square has to be held, crouched on the ground, to refill all snowballs. */
 const RELOAD_TIME = 1;
+
+// Pickup effects. Each status lasts STATUS_TIME seconds (see pickups.js).
+/** While sped up: running this much faster... */
+const SPEED_BOOST = 1.4;
+/** ...and reloading in this share of the usual time. */
+const SPEED_RELOAD_FACTOR = 0.5;
+/** Health a heart gives back, up to MAX_HEALTH. */
+const HEART_HEAL = 50;
+/** Poisoned or burning players lose this much health every TICK_INTERVAL seconds. */
+const TICK_DAMAGE = 2;
+const TICK_INTERVAL = 1;
+/** A character's weakness (penguin: poison, snowman: fire) multiplies those ticks. */
+const WEAKNESS_MULTIPLIER = 2;
+/** Seconds of white flash on a poison or fire tick; shorter than a snowball hit's. */
+const TICK_FLASH_TIME = 0.06;
 /**
  * Snowballs leave from this far down the hitbox, as a fraction of its height.
  * From the middle, the default arc stays within the height of a target standing
@@ -229,6 +245,19 @@ export class Player {
     /** @type {{x: number, y: number} | null} unit vector the right stick aims in, null while centered */
     this.aim = null;
     this.reloadTime = 0;
+    /** Seconds of speed boost left, from a gold ornament. */
+    this.speedTime = 0;
+    /** Poison and fire on this player: damage ticks still to come, and seconds to the next. */
+    this.statuses = { poison: { ticksLeft: 0, timer: 0 }, fire: { ticksLeft: 0, timer: 0 } };
+    /** @type {"poison" | "fire" | null} what the enhanced snowballs in hand do */
+    this.ammoEffect = null;
+    /** How many of the snowballs in hand are enhanced; they are thrown first. */
+    this.enhancedAmmo = 0;
+    /**
+     * Damage taken since the world last looked, for the floating numbers.
+     * @type {{amount: number, effect: "poison" | "fire" | null}[]}
+     */
+    this.damageTaken = [];
     /** Seconds since the current animation started. */
     this.animationTime = 0;
     this.running = false;
@@ -257,6 +286,8 @@ export class Player {
     this.dodgeCooldown = countDown(this.dodgeCooldown, dt);
     this.invulnerableTime = countDown(this.invulnerableTime, dt);
     this.flashTime = countDown(this.flashTime, dt);
+    this.speedTime = countDown(this.speedTime, dt);
+    this.updateStatuses(dt);
     for (const ghost of this.dashTrail) ghost.age += dt;
     this.dashTrail = this.dashTrail.filter(
       (ghost) => ghost.age < DASH_TRAIL_LIFE,
@@ -294,7 +325,8 @@ export class Player {
       this.vx = this.dodgeDirection.x * DODGE_SPEED;
       this.vy = this.dodgeDirection.y * DODGE_SPEED;
     } else {
-      const speed = this.crouching ? CROUCH_SPEED : RUN_SPEED;
+      const boost = this.speedTime > 0 ? SPEED_BOOST : 1;
+      const speed = (this.crouching ? CROUCH_SPEED : RUN_SPEED) * boost;
       this.vx = reloading
         ? 0
         : approach(this.vx, moveX * speed, horizontalRate(this, moveX) * dt);
@@ -321,7 +353,7 @@ export class Player {
 
     // Letting go of Square before the time is up loses the progress.
     this.reloadTime = reloading ? this.reloadTime + dt : 0;
-    if (this.reloadTime >= RELOAD_TIME) {
+    if (this.reloadTime >= this.reloadDuration()) {
       this.snowballs = MAX_SNOWBALLS;
       this.reloadTime = 0;
     }
@@ -388,8 +420,89 @@ export class Player {
     if (this.snowballs === 0 || this.throwCooldown > 0) return null;
     this.snowballs--;
     this.throwCooldown = THROW_COOLDOWN;
+    // Enhanced snowballs go first.
+    let effect = null;
+    if (this.enhancedAmmo > 0) {
+      effect = this.ammoEffect;
+      this.enhancedAmmo--;
+      if (this.enhancedAmmo === 0) this.ammoEffect = null;
+    }
     const origin = this.throwOrigin();
-    return new Snowball(origin.x, origin.y, aim, this);
+    return new Snowball(origin.x, origin.y, aim, this, effect);
+  }
+
+  /** @returns {number} seconds Square has to be held to refill, shorter while sped up */
+  reloadDuration() {
+    return this.speedTime > 0 ? RELOAD_TIME * SPEED_RELOAD_FACTOR : RELOAD_TIME;
+  }
+
+  /**
+   * Applies a pickup the player touched.
+   * @param {"speed" | "poison" | "fire" | "heal" | null} effect
+   */
+  collect(effect) {
+    if (effect === "speed") {
+      this.speedTime = STATUS_TIME;
+    } else if (effect === "poison" || effect === "fire") {
+      // The snowballs already in hand take on the effect; a later refill adds plain ones.
+      this.ammoEffect = effect;
+      this.enhancedAmmo = this.snowballs;
+    } else if (effect === "heal") {
+      this.health = Math.min(MAX_HEALTH, this.health + HEART_HEAL);
+    }
+  }
+
+  /**
+   * Poisoned or set on fire by a snowball. Lasts STATUS_TIME seconds; another hit
+   * of the same kind starts it over.
+   * @param {"poison" | "fire"} effect
+   */
+  afflict(effect) {
+    const status = this.statuses[effect];
+    if (status.ticksLeft === 0) status.timer = TICK_INTERVAL;
+    status.ticksLeft = Math.round(STATUS_TIME / TICK_INTERVAL);
+  }
+
+  /** Damage ticks from poison and fire. They ignore invulnerability, like a fall does. */
+  updateStatuses(dt) {
+    for (const [effect, status] of Object.entries(this.statuses)) {
+      if (status.ticksLeft === 0) continue;
+      status.timer -= dt;
+      while (status.timer <= 0 && status.ticksLeft > 0 && this.alive) {
+        status.timer += TICK_INTERVAL;
+        status.ticksLeft--;
+        const weak = this.character?.weakTo === effect ? WEAKNESS_MULTIPLIER : 1;
+        const damage = TICK_DAMAGE * weak;
+        this.health = Math.max(0, this.health - damage);
+        this.flashTime = Math.max(this.flashTime, TICK_FLASH_TIME);
+        this.damageTaken.push({ amount: damage, effect });
+      }
+      if (!this.alive) status.ticksLeft = 0;
+    }
+  }
+
+  /**
+   * Statuses on the player now, for the indicator under the health bar.
+   * @returns {{effect: "speed" | "poison" | "fire", fraction: number}[]} fraction of the time left, 0 to 1
+   */
+  activeStatuses() {
+    const active = [];
+    if (this.speedTime > 0) active.push({ effect: "speed", fraction: this.speedTime / STATUS_TIME });
+    for (const effect of ["poison", "fire"]) {
+      const { ticksLeft, timer } = this.statuses[effect];
+      if (ticksLeft === 0) continue;
+      const left = (ticksLeft - 1) * TICK_INTERVAL + timer;
+      active.push({ effect, fraction: Math.min(1, left / STATUS_TIME) });
+    }
+    return active;
+  }
+
+  /** @returns {object | undefined} sprite tint for the strongest status on the player */
+  statusTint() {
+    if (this.statuses.fire.ticksLeft > 0) return EFFECT_TINTS.fire;
+    if (this.statuses.poison.ticksLeft > 0) return EFFECT_TINTS.poison;
+    if (this.speedTime > 0) return EFFECT_TINTS.speed;
+    return undefined;
   }
 
   /** @returns {{x: number, y: number}} where snowballs leave from, in cells */
@@ -415,6 +528,7 @@ export class Player {
     if (this.invulnerable || !this.alive) return false;
     this.health = Math.max(0, this.health - damage);
     this.flashTime = HIT_FLASH_TIME;
+    this.damageTaken.push({ amount: damage, effect: null });
     return true;
   }
 
@@ -505,6 +619,9 @@ export class Player {
       maxHealth: MAX_HEALTH,
       ammo: this.snowballs,
       maxAmmo: MAX_SNOWBALLS,
+      enhancedAmmo: this.enhancedAmmo,
+      enhancedColor: this.ammoEffect ? EFFECT_COLORS[this.ammoEffect] : undefined,
+      statuses: this.activeStatuses(),
     });
     if (this.reloadTime > 0) this.renderReload(camera, statusTop);
     if (this.dodgeCooldown > 0) this.renderDashCooldown(camera);
@@ -638,7 +755,7 @@ export class Player {
   renderCharacter(camera, flashing) {
     const pose = this.spritePose();
     this.renderDashTrail(camera);
-    this.drawPose(camera, pose, undefined, flashing);
+    this.drawPose(camera, pose, flashing ? undefined : this.statusTint(), flashing);
     return Math.min(pose.top, this.y + this.h - pose.h);
   }
 
@@ -650,7 +767,7 @@ export class Player {
     const cx = camera.toScreenX(this.x + this.w / 2);
     const cy = camera.toScreenY(bottom - RELOAD_GAP - RELOAD_RADIUS);
     const radius = Math.max(2, RELOAD_RADIUS * camera.scale);
-    const progress = Math.min(1, this.reloadTime / RELOAD_TIME);
+    const progress = Math.min(1, this.reloadTime / this.reloadDuration());
     const segments = Math.ceil(progress * RELOAD_SEGMENTS);
     const pointAt = (fraction) => {
       const angle = fraction * Math.PI * 2 - Math.PI / 2;

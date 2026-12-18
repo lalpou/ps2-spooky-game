@@ -56,3 +56,20 @@ export function drawFramePart(animation, frame, crop, x, y, width, height, mirro
   image.draw(x, y);
   if (tint !== NEUTRAL_TINT) image.color = NEUTRAL_TINT;
 }
+
+/**
+ * Draws a sprite sheet entry ({image, x, y, w, h} in sheet pixels) into a screen rect.
+ * @param {number} [tint] as for drawFrame
+ */
+export function drawSprite(sprite, x, y, width, height, tint = NEUTRAL_TINT) {
+  const { image } = sprite;
+  image.startx = sprite.x;
+  image.starty = sprite.y;
+  image.endx = sprite.x + sprite.w;
+  image.endy = sprite.y + sprite.h;
+  image.width = width;
+  image.height = height;
+  image.color = tint;
+  image.draw(x, y);
+  if (tint !== NEUTRAL_TINT) image.color = NEUTRAL_TINT;
+}

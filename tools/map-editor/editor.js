@@ -10,7 +10,13 @@ const SPRITESHEET = "assets/pixel-platformer/spritesheet.json";
  */
 const EXTRA_SHEETS = [{ prefix: "xmas/", json: "assets/christmas/spritesheet_all.json" }];
 /** Sprites that hang from the top of their cell; everything else stands on its bottom. Same as src/level.js. */
-const HANGING = /^(?:xmas\/)?(icicles?|garland_|stocking_|bell_|ornament_)/;
+const HANGING = /^(?:xmas\/)?(icicles?|garland_|stocking_|bell_)/;
+/**
+ * Sprites the game turns into pickups a player collects by touching them. Shown in
+ * their own palette section. Must match PICKUPS in src/pickups.js, which says what each does.
+ */
+const PICKUPS = new Set(["xmas/ornament_gold", "xmas/ornament_purple", "xmas/ornament_red",
+  "xmas/ornament_blue", "xmas/ornament_green", "heart"]);
 // "back" is drawn behind everything (scenery), "main" is the level itself.
 const LAYERS = ["back", "main"];
 // Start positions the game reads from `spawns`. Add more here if needed.
@@ -22,7 +28,7 @@ const DEFAULT_SIZE = { width: 40, height: 15 };
 // In the game every main-layer tile is solid, so a start needs an empty main-layer cell.
 const SOLID_LAYER = "main";
 /** Palette categories that are only decoration: they go on the back layer, never the solid one. */
-const DECORATION_CATEGORIES = new Set(["ice", "christmas", "christmas tiles"]);
+const DECORATION_CATEGORIES = new Set(["ice", "christmas", "christmas tiles", "pickups"]);
 /** Palette categories that are obstacles: they go on the solid layer. */
 const OBSTACLE_CATEGORIES = new Set(["terrain", "platforms"]);
 const isDecoration = (name) => DECORATION_CATEGORIES.has(frames[name]?.category);
@@ -491,7 +497,7 @@ canvas.addEventListener("pointerdown", (e) => {
     return;
   }
   if (!erase && state.layer === SOLID_LAYER && isDecoration(state.tile)) {
-    flash("Decorations go on the Back layer (L); only terrain and platforms are obstacles", true);
+    flash("Decorations and pickups go on the Back layer (L); only terrain and platforms are obstacles", true);
     return;
   }
 
@@ -850,10 +856,14 @@ async function loadSheet(jsonPath, prefix) {
   const out = {};
   for (const [name, f] of Object.entries(sheet.frames ?? sheet.sprites)) {
     const key = prefix + name;
-    const category = f.category ?? (name.startsWith("tile_") ? "christmas tiles" : "christmas");
+    const category = PICKUPS.has(key)
+      ? "pickups"
+      : (f.category ?? (name.startsWith("tile_") ? "christmas tiles" : "christmas"));
     out[key] = {
       img, x: f.x, y: f.y, w: f.w, h: f.h, cw: f.w / cellPixels, ch: f.h / cellPixels,
       category, hanging: HANGING.test(key), inPalette: !laterFrames.has(name),
+      // The sheet's own category: the folder its PNG sits in, for the availability check.
+      folder: f.category ?? "",
     };
   }
   return { cellPixels, frames: out };
@@ -864,7 +874,7 @@ async function start() {
   const own = await loadSheet(SPRITESHEET, "");
   tileSize = own.cellPixels;
   for (const [name, f] of Object.entries(own.frames)) {
-    if (available.has(`${f.category}/${name}`)) frames[name] = f;
+    if (available.has(`${f.folder}/${name}`)) frames[name] = f;
   }
   for (const extra of EXTRA_SHEETS) Object.assign(frames, (await loadSheet(extra.json, extra.prefix)).frames);
 

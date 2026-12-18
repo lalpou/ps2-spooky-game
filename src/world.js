@@ -5,6 +5,9 @@ import { Splash, Splat } from "./snowball.js";
 import { renderHud } from "./hud.js";
 import { CHARACTERS } from "./characterselect.js";
 import { Telemetry } from "./telemetry.js";
+import { Pickup } from "./pickups.js";
+import { DamageNumber } from "./damage.js";
+import { log } from "./debuglog.js";
 
 const MAP_PATHS = [
   "assets/maps/level1.json",
@@ -16,6 +19,8 @@ const MAP_PATHS = [
   "assets/maps/level7.json", // Ice Cavern
   "assets/maps/level8.json", // Snow Village
 ];
+/** Every round plays this map instead of the shuffle while set; null shuffles MAP_PATHS. */
+const FORCED_MAP = "assets/maps/level1.json";
 /** Rounds a player needs to win the match: best of 5. */
 export const ROUNDS_TO_WIN = 3;
 /** Tiles are this many pixels square at zoom 1. */
@@ -81,6 +86,18 @@ function outlineHitbox(camera, box) {
   Draw.line(x0, y1, x0, y0, HITBOX_COLOR);
 }
 
+/**
+ * Temporary, to find why a pickup sometimes isn't collected on the console: while a
+ * player is within NEAR_DISTANCE cells of a pickup that's out, debug.log gets a line
+ * about them twice a second. Set to false once that's solved.
+ */
+const LOG_PICKUPS_NEAR = true;
+const NEAR_DISTANCE = 1.5;
+const NEAR_LOG_INTERVAL = 0.5;
+
+/** @param {{x: number, y: number, w: number, h: number}} b @returns {string} a hitbox for the log */
+const box = (b) => `x ${b.x.toFixed(3)} y ${b.y.toFixed(3)} w ${b.w.toFixed(3)} h ${b.h.toFixed(3)}`;
+
 export class World {
   /** @param {import("./controller.js").Controller[]} controllers one per pad */
   constructor(controllers) {
@@ -126,6 +143,7 @@ export class World {
    * @returns {string}
    */
   nextMapPath() {
+    if (FORCED_MAP) return (this.mapPath = FORCED_MAP);
     if (this.mapQueue.length === 0) {
       this.mapQueue = shuffled(MAP_PATHS);
       if (this.mapQueue[0] === this.mapPath && this.mapQueue.length > 1) {
@@ -171,10 +189,20 @@ export class World {
     this.snowballs = [];
     /** @type {Splat[]} */
     this.splats = [];
+    /** Fresh every round: the level keeps where they start, the round which are taken. */
+    this.pickups = this.level.pickups.map((spawn) => new Pickup(spawn));
+    /** @type {DamageNumber[]} */
+    this.damageNumbers = [];
+    /**
+     * Seconds into the round, for animation. Small numbers on purpose: Date.now() is so
+     * large that sin() and frame maths on it lose their precision on the PS2.
+     */
+    this.time = 0;
   }
 
   update(dt) {
     const step = Math.min(dt, MAX_DT);
+    this.time += step;
     this.telemetry.frame(dt, this.players, this.snowballs);
     const thrown = [];
     this.players.forEach((player, i) => {
@@ -183,7 +211,22 @@ export class World {
         thrown.push(snowball);
         this.telemetry.thrown(snowball, this.players);
       }
+      if (!player.alive) return;
+      for (const pickup of this.pickups) {
+        if (pickup.taken || !pickup.touches(player)) continue;
+        pickup.take();
+        player.collect(pickup.effect);
+        log(`pickup ${pickup.name} taken by P${i + 1}: pickup ${box(pickup)}, player ${box(player)}`);
+      }
     });
+    for (const pickup of this.pickups) {
+      const wasTaken = pickup.taken;
+      pickup.update(step);
+      if (wasTaken && !pickup.taken) log(`pickup ${pickup.name} back: ${box(pickup)}`);
+    }
+    if (LOG_PICKUPS_NEAR) this.logPickupsNear();
+    // Debugging pickups that won't be collected: SELECT writes them all to debug.log.
+    if (this.controllers.some((controller) => controller.pad.justPressed(Pads.SELECT))) this.logPickups();
     for (const snowball of this.snowballs) {
       snowball.update(step, this.level, this.players);
       this.telemetry.track(snowball, this.players, step);
@@ -200,6 +243,15 @@ export class World {
     this.snowballs = this.snowballs
       .filter((snowball) => snowball.alive)
       .concat(thrown);
+    // Damage from snowball hits and poison or fire ticks this frame becomes floating numbers.
+    for (const player of this.players) {
+      for (const { amount, effect } of player.damageTaken) {
+        this.damageNumbers.push(new DamageNumber(player, amount, effect));
+      }
+      player.damageTaken.length = 0;
+    }
+    for (const number of this.damageNumbers) number.update(step);
+    this.damageNumbers = this.damageNumbers.filter((number) => number.alive);
     for (const splat of this.splats) splat.update(step);
     this.splats = this.splats.filter((splat) => splat.alive);
   }
@@ -224,10 +276,12 @@ export class World {
     const onMap = this.players.filter((player) => !player.fellOut(this.level));
     this.camera.fit(onMap.length > 0 ? onMap : this.players, this.level);
 
-    this.level.render(this.camera);
+    this.level.render(this.camera, this.time);
+    for (const pickup of this.pickups) pickup.render(this.camera, this.time);
     for (const player of this.players) player.render(this.camera);
     for (const snowball of this.snowballs) snowball.render(this.camera);
     for (const splat of this.splats) splat.render(this.camera);
+    for (const number of this.damageNumbers) number.render(this.camera);
     if (SHOW_HITBOXES) {
       this.level.renderHitboxes(this.camera, LEVEL_HITBOX_COLOR, ICE_HITBOX_COLOR);
       for (const box of [...this.players, ...this.snowballs]) {
@@ -236,6 +290,40 @@ export class World {
     }
     // Last, so it stays on top of the level and the players.
     renderHud(this.players, this.players.map((_, i) => this.roundWins[i] ?? 0));
+  }
+
+  /** See LOG_PICKUPS_NEAR. */
+  logPickupsNear() {
+    for (const pickup of this.pickups) {
+      if (pickup.taken) continue;
+      if (this.time - (pickup.nearLoggedAt ?? -Infinity) < NEAR_LOG_INTERVAL) continue;
+      this.players.forEach((player, i) => {
+        const dx = player.x + player.w / 2 - (pickup.x + pickup.w / 2);
+        const dy = player.y + player.h / 2 - (pickup.y + pickup.h / 2);
+        if (Math.abs(dx) > NEAR_DISTANCE || Math.abs(dy) > NEAR_DISTANCE) return;
+        pickup.nearLoggedAt = this.time;
+        // Each edge check as 1/0, raw and as float32: shows whether the float32 fix matters.
+        const raw = pickup.overlapChecks(player, false).map(Number).join("");
+        const f32 = pickup.overlapChecks(player, true).map(Number).join("");
+        log(
+          `near ${pickup.name} P${i + 1} at ${this.time.toFixed(2)}s: touches ${pickup.touches(player)} ` +
+            `(edges raw ${raw}, float32 ${f32}), alive ${player.alive}, pickup ${box(pickup)}, player ${box(player)}`,
+        );
+      });
+    }
+  }
+
+  /** Writes every pickup and player to debug.log, to see why a pickup isn't collected. */
+  logPickups() {
+    log(`SELECT: round time ${this.time.toFixed(2)}s, ${this.pickups.length} pickups`);
+    for (const pickup of this.pickups) {
+      const state = pickup.taken ? `taken, back in ${pickup.respawnIn.toFixed(2)}s` : "out";
+      log(`  pickup ${pickup.name} effect ${pickup.effect} ${state}: ${box(pickup)}`);
+    }
+    this.players.forEach((player, i) => {
+      const touching = this.pickups.filter((pickup) => pickup.touches(player)).map((pickup) => pickup.name);
+      log(`  P${i + 1} alive ${player.alive} ${box(player)} touching [${touching.join(", ")}]`);
+    });
   }
 
   /** @returns {import("./characterselect.js").Character | null} the character player 1 didn't pick */

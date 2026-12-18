@@ -1,6 +1,8 @@
 // A level drawn with tools/map-editor. The file format is described in
 // tools/map-editor/README.md. Cells are 1x1 world units, y grows downwards.
 
+import { PICKUPS } from "./pickups.js";
+
 /** Keeps edges that exactly touch a tile from counting as overlapping it. */
 const EPSILON = 0.0001;
 /** Drawn back to front. Every tile on "main" is solid; "back" is scenery without collision. */
@@ -17,7 +19,7 @@ const SKY_COLOR = Color.new(143, 184, 216, 128);
  */
 const EXTRA_SHEETS = [{ prefix: "xmas/", json: "assets/christmas/spritesheet_all.json" }];
 /** Sprites that hang from the top of their cell; everything else stands on its bottom. */
-const HANGING = /^(?:xmas\/)?(icicles?|garland_|stocking_|bell_|ornament_)/;
+const HANGING = /^(?:xmas\/)?(icicles?|garland_|stocking_|bell_)/;
 
 /** @type {Map<string, Map<string, object>>} sprite sheets by JSON path, loaded once and shared by all levels */
 const sheetCache = new Map();
@@ -69,6 +71,18 @@ function loadSheet(jsonPath, prefix) {
   return sprites;
 }
 
+/**
+ * A sprite from the sheets levels have loaded, by palette name, e.g. "xmas/ornament_red".
+ * @returns {object | null} null before any level has loaded its sheets
+ */
+export function findSprite(name) {
+  for (const sprites of sheetCache.values()) {
+    const sprite = sprites.get(name);
+    if (sprite) return sprite;
+  }
+  return null;
+}
+
 function loadBackground(path) {
   if (!backgroundCache.has(path)) {
     const image = new Image(path);
@@ -114,11 +128,13 @@ export class Level {
     /** @type {Uint8Array} 1 = slippery ice, row-major */
     this.ice = new Uint8Array(width * height);
     const isIceIndex = [false, ...data.palette.map((name) => name.startsWith(ICE_PREFIX))];
+    // Pickups are collected rather than drawn as part of the level, and never block anyone.
+    const pickupName = [null, ...data.palette.map((name) => (name in PICKUPS ? name : null))];
     const main = data.layers.main ?? [];
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
         const index = main[y]?.[x] ?? 0;
-        if (this.frames[index]) this.solid[y * width + x] = 1;
+        if (this.frames[index] && !pickupName[index]) this.solid[y * width + x] = 1;
         if (isIceIndex[index]) this.ice[y * width + x] = 1;
       }
     }
@@ -130,18 +146,27 @@ export class Level {
      * @type {{x: number, y: number, w: number, h: number, sprite: object}[]}
      */
     this.tiles = [];
+    /**
+     * Where each pickup starts, placed like a tile. The world makes the actual pickups
+     * from these each round, since a level is loaded once and reused.
+     * @type {{name: string, x: number, y: number, w: number, h: number, sprite: object}[]}
+     */
+    this.pickups = [];
     for (const grid of this.layers) {
       for (let y = 0; y < height; y++) {
         for (let x = 0; x < width; x++) {
-          const sprite = this.frames[grid[y]?.[x] ?? 0];
+          const index = grid[y]?.[x] ?? 0;
+          const sprite = this.frames[index];
           if (!sprite) continue;
-          this.tiles.push({
+          const placed = {
             x: x + 0.5 - sprite.cw / 2,
             y: sprite.hanging ? y : y + 1 - sprite.ch,
             w: sprite.cw,
             h: sprite.ch,
             sprite,
-          });
+          };
+          if (pickupName[index]) this.pickups.push({ name: pickupName[index], ...placed });
+          else this.tiles.push(placed);
         }
       }
     }
@@ -203,8 +228,12 @@ export class Level {
     image.draw(-Math.round((drawW - width) * pan), Math.round((height - drawH) / 2));
   }
 
-  /** @param {import("./camera.js").Camera2D} camera */
-  render(camera) {
+  /**
+   * @param {import("./camera.js").Camera2D} camera
+   * @param {number} [time] seconds into the round, for animated sprites. Not Date.now():
+   *   its huge values lose too much precision on the PS2 for the animation maths.
+   */
+  render(camera, time = 0) {
     if (this.background) {
       this.renderBackground(camera);
     } else {
@@ -213,7 +242,6 @@ export class Level {
     }
 
     const area = camera.visibleArea();
-    const time = Date.now() / 1000;
     for (const tile of this.tiles) {
       const { x, y, w, h } = tile;
       if (x + w <= area.x0 || x >= area.x1 || y + h <= area.y0 || y >= area.y1) continue;

@@ -1,3 +1,5 @@
+import { EFFECT_COLORS } from "./pickups.js";
+
 const SPEED = 18;
 // Scaled with SPEED² so the arcs keep their shape and range, about 17 cells at 45°
 // and 5 thrown flat, and are only flown faster.
@@ -7,6 +9,8 @@ const MAX_FALL_SPEED = 25;
 const SIZE = 0.25;
 /** Health a hit takes, so five hits knock out a full-health player. */
 const DAMAGE = 10;
+/** Poison and fire snowballs hit 20% softer; their damage over time makes up for it. */
+const EFFECT_DAMAGE_FACTOR = 0.8;
 const COLOR = Color.new(240, 240, 255, 128);
 // Splat: a ring that grows from the snowball's size where it hit something.
 const SPLAT_TIME = 0.2;
@@ -40,8 +44,9 @@ export class Snowball {
    * @param {number} y center it is thrown from, in cells
    * @param {{x: number, y: number}} aim unit vector of the throw
    * @param {import("./player.js").Player} owner can be hit by it too, once it has left them
+   * @param {"poison" | "fire" | null} [effect] poisons or sets fire to whoever it hits
    */
-  constructor(x, y, aim, owner) {
+  constructor(x, y, aim, owner, effect = null) {
     this.x = x - SIZE / 2;
     this.y = y - SIZE / 2;
     this.w = SIZE;
@@ -49,6 +54,7 @@ export class Snowball {
     this.vx = aim.x * SPEED;
     this.vy = aim.y * SPEED;
     this.owner = owner;
+    this.effect = effect;
     /** Snowballs start inside their thrower, so they only count as a hit on them after leaving. */
     this.leftOwner = false;
     /** What it hit, so the world can splash it; stays null when it hits a tile. */
@@ -63,8 +69,8 @@ export class Snowball {
   /**
    * @param {number} dt seconds
    * @param {import("./level.js").Level} level
-   * @param {{x: number, y: number, w: number, h: number, hit: (damage: number) => boolean}[]} targets
-   *   players and dummies
+   * @param {{x: number, y: number, w: number, h: number, hit: (damage: number) => boolean,
+   *   afflict?: (effect: string) => void}[]} targets players
    */
   update(dt, level, targets) {
     this.vy = Math.min(this.vy + GRAVITY * dt, MAX_FALL_SPEED);
@@ -85,10 +91,12 @@ export class Snowball {
       if (target === this.owner && !this.leftOwner) continue;
       if (!overlaps(this, target)) continue;
       // An invulnerable target is passed through rather than absorbing the snowball.
-      if (target.hit(DAMAGE)) {
+      const damage = this.effect ? DAMAGE * EFFECT_DAMAGE_FACTOR : DAMAGE;
+      if (target.hit(damage)) {
         this.alive = false;
         this.endedBy = "hit";
         this.hitTarget = target;
+        if (this.effect) target.afflict?.(this.effect);
       } else {
         this.refusedBy.add(target);
       }
@@ -99,7 +107,7 @@ export class Snowball {
   /** @param {import("./camera.js").Camera2D} camera */
   render(camera) {
     const r = camera.toScreenRect(this.x, this.y, this.w, this.h);
-    Draw.rect(r.x, r.y, r.w, r.h, COLOR);
+    Draw.rect(r.x, r.y, r.w, r.h, this.effect ? EFFECT_COLORS[this.effect] : COLOR);
   }
 }
 
