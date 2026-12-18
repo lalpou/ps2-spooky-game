@@ -2,7 +2,8 @@ import { Camera2D } from "./camera.js";
 import { Level } from "./level.js";
 import { Player } from "./player.js";
 
-/** Tiles are this many pixels square at zoom 1, and the level is as many tiles as fit the screen. */
+const LEVEL_PATH = "assets/maps/level1.json";
+/** Tiles are this many pixels square at zoom 1. */
 const TILE_SIZE = 16;
 /** Closest the camera zooms in on the players; fully zoomed out it shows the whole level. */
 const MAX_ZOOM = 2;
@@ -38,14 +39,12 @@ export class World {
     /** @type {import("./characterselect.js").Character[]} picked per player, used from the next reset */
     this.characters = [];
     this.camera = new Camera2D(TILE_SIZE * MAX_ZOOM, CAMERA_PADDING);
-    const { width, height } = Screen.getMode();
-    this.levelWidth = Math.floor(width / TILE_SIZE);
-    this.levelHeight = Math.floor(height / TILE_SIZE);
     this.reset();
   }
 
   reset() {
-    this.level = new Level(this.levelWidth, this.levelHeight);
+    // Nothing changes the level during a round, so it is loaded only once.
+    this.level ??= Level.load(LEVEL_PATH);
     this.players = this.controllers.map((_, i) => {
       const spawn = this.level.spawns[i];
       const player = new Player(spawn.x, spawn.y, PLAYER_COLORS[i]);

@@ -173,14 +173,14 @@ function main_loop() {
   lastState = state;
   switch (state) {
     case 0:
-      if (gameStateChanged) playMusic("assets/halloween-start-music.wav");
+      if (gameStateChanged) playMusic("assets/_old/halloween-start-music.wav");
       //menu
       menu.update(controllerOne.pad);
       menu.render();
       break;
     case 1:
       if (gameStateChanged) {
-        playMusic("assets/halloween-maze-song.wav");
+        playMusic("assets/_old/halloween-maze-song.wav");
         world.reset();
         score = 0;
       }

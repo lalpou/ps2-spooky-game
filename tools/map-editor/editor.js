@@ -1,0 +1,765 @@
+// Tile map editor for the platformer. Paints tiles from the Pixel Platformer
+// sprite sheet onto a grid and saves maps as JSON in assets/maps/.
+// See README.md for the file format.
+
+const SPRITESHEET = "assets/pixel-platformer/spritesheet.json";
+const SHEET_IMAGE = "assets/pixel-platformer/spritesheet.png";
+// "back" is drawn behind everything (scenery), "main" is the level itself.
+const LAYERS = ["back", "main"];
+// Start positions the game reads from `spawns`. Add more here if needed.
+const SPAWNS = [
+  { id: "player1", label: "Player 1", mark: "1", key: "1", color: "#3fc1ff" },
+  { id: "player2", label: "Player 2", mark: "2", key: "2", color: "#ff5a5a" },
+];
+const DEFAULT_SIZE = { width: 40, height: 15 };
+const ZOOMS = [1, 2, 3, 4, 6, 8];
+const MAX_UNDO = 200;
+const SKY = "#8fb8d8";
+const MAP_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+
+const $ = (selector) => document.querySelector(selector);
+const canvas = $("#canvas");
+const ctx = canvas.getContext("2d");
+
+/**
+ * Frames from spritesheet.json whose PNG is still in its category folder
+ * (assets/pixel-platformer/<category>/<name>.png). Deleting a PNG there
+ * removes that tile from the editor.
+ * @type {Record<string, {x: number, y: number, w: number, h: number, category: string}>}
+ */
+let frames = {};
+let sheet = null;
+let tileSize = 16;
+
+const state = {
+  map: null,
+  name: "level1",
+  /** Name of the map as last loaded or saved, to warn before overwriting another one. */
+  savedName: null,
+  layer: "main",
+  tool: "paint",
+  tile: null,
+  zoom: 3,
+  grid: true,
+  dim: true,
+  dirty: false,
+  hover: null,
+  drag: null,
+  undo: [],
+  redo: [],
+  message: null,
+};
+
+// ---------------------------------------------------------------- map model
+
+const emptyGrid = (width, height) =>
+  Array.from({ length: height }, () => Array(width).fill(null));
+
+function newMap(width, height) {
+  return {
+    width,
+    height,
+    layers: Object.fromEntries(LAYERS.map((l) => [l, emptyGrid(width, height)])),
+    spawns: Object.fromEntries(SPAWNS.map((s) => [s.id, null])),
+  };
+}
+
+/** Resizes keeping the bottom-left corner in place, since the ground is at the bottom. */
+function resizeMap(map, width, height) {
+  const dy = height - map.height;
+  const moved = (y) => y + dy;
+  const layers = {};
+  for (const l of LAYERS) {
+    const grid = emptyGrid(width, height);
+    for (let y = 0; y < map.height; y++) {
+      const ny = moved(y);
+      if (ny < 0 || ny >= height) continue;
+      for (let x = 0; x < Math.min(width, map.width); x++) grid[ny][x] = map.layers[l][y][x];
+    }
+    layers[l] = grid;
+  }
+  const spawns = {};
+  for (const [id, p] of Object.entries(map.spawns)) {
+    const inside = p && p.x < width && moved(p.y) >= 0 && moved(p.y) < height;
+    spawns[id] = inside ? { x: p.x, y: moved(p.y) } : null;
+  }
+  return { width, height, layers, spawns };
+}
+
+/**
+ * Tiles are stored as numbers: 0 is empty, n is palette[n - 1]. Each row is
+ * written on its own line so maps diff well in git.
+ */
+function serialize(map) {
+  const palette = [];
+  const index = new Map();
+  const encode = (name) => {
+    if (!name) return 0;
+    if (!index.has(name)) {
+      palette.push(name);
+      index.set(name, palette.length);
+    }
+    return index.get(name);
+  };
+  const layerText = LAYERS.map((l) => {
+    const rows = map.layers[l].map((row) => `      ${JSON.stringify(row.map(encode))}`);
+    return `    ${JSON.stringify(l)}: [\n${rows.join(",\n")}\n    ]`;
+  }).join(",\n");
+
+  return `{
+  "version": 1,
+  "tileSize": ${tileSize},
+  "width": ${map.width},
+  "height": ${map.height},
+  "spritesheet": ${JSON.stringify(SPRITESHEET)},
+  "palette": ${JSON.stringify(palette)},
+  "spawns": ${JSON.stringify(map.spawns)},
+  "layers": {
+${layerText}
+  }
+}
+`;
+}
+
+/**
+ * Cells using a tile whose PNG has been removed are left empty.
+ * @returns {{map: object, removed: number}} the map and how many cells were emptied
+ */
+function deserialize(data) {
+  if (data.version !== 1) throw new Error(`unsupported map version ${data.version}`);
+  const { width, height } = data;
+  const palette = data.palette ?? [];
+  const map = newMap(width, height);
+  let removed = 0;
+  for (const l of LAYERS) {
+    const rows = data.layers?.[l];
+    if (!rows) continue;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const value = rows[y]?.[x] ?? 0;
+        const tile = value ? (palette[value - 1] ?? null) : null;
+        if (tile && !frames[tile]) removed++;
+        else map.layers[l][y][x] = tile;
+      }
+    }
+  }
+  for (const s of SPAWNS) map.spawns[s.id] = data.spawns?.[s.id] ?? null;
+  return { map, removed };
+}
+
+// ------------------------------------------------------------------ history
+
+function beginEdit() {
+  return JSON.stringify(state.map);
+}
+
+/** Records an undo step only if the edit changed something. */
+function commitEdit(before) {
+  if (before === JSON.stringify(state.map)) return;
+  state.undo.push(before);
+  if (state.undo.length > MAX_UNDO) state.undo.shift();
+  state.redo = [];
+  markDirty();
+}
+
+function stepHistory(from, to) {
+  if (from.length === 0) return;
+  to.push(JSON.stringify(state.map));
+  setMap(JSON.parse(from.pop()));
+  markDirty();
+}
+
+const undo = () => stepHistory(state.undo, state.redo);
+const redo = () => stepHistory(state.redo, state.undo);
+
+function markDirty() {
+  state.dirty = true;
+  requestRender();
+}
+
+// ---------------------------------------------------------------- rendering
+
+let renderQueued = false;
+function requestRender() {
+  if (renderQueued) return;
+  renderQueued = true;
+  requestAnimationFrame(() => {
+    renderQueued = false;
+    render();
+  });
+}
+
+const cellPx = () => tileSize * state.zoom;
+
+function setMap(map) {
+  state.map = map;
+  $("#width").value = map.width;
+  $("#height").value = map.height;
+  sizeCanvas();
+}
+
+function sizeCanvas() {
+  canvas.width = state.map.width * cellPx();
+  canvas.height = state.map.height * cellPx();
+  $("#zoom-label").textContent = `${state.zoom}x`;
+  requestRender();
+}
+
+function drawTile(name, x, y, alpha = 1) {
+  const s = cellPx();
+  const f = frames[name];
+  if (!f) return; // removed from the tile folders
+  ctx.globalAlpha = alpha;
+  ctx.drawImage(sheet, f.x, f.y, f.w, f.h, x * s, y * s, f.w * state.zoom, f.h * state.zoom);
+  ctx.globalAlpha = 1;
+}
+
+function rectBetween(a, b) {
+  return {
+    x0: Math.min(a.x, b.x),
+    y0: Math.min(a.y, b.y),
+    x1: Math.max(a.x, b.x),
+    y1: Math.max(a.y, b.y),
+  };
+}
+
+function render() {
+  if (!state.map) return;
+  const { map } = state;
+  const s = cellPx();
+  ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = SKY;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  for (const l of LAYERS) {
+    const alpha = state.dim && l !== state.layer ? 0.35 : 1;
+    const grid = map.layers[l];
+    for (let y = 0; y < map.height; y++) {
+      for (let x = 0; x < map.width; x++) {
+        if (grid[y][x]) drawTile(grid[y][x], x, y, alpha);
+      }
+    }
+  }
+
+  const drag = state.drag;
+  if (drag?.rect) {
+    const r = rectBetween(drag.start, drag.last);
+    const clearing = drag.erase || !state.tile;
+    for (let y = r.y0; y <= r.y1; y++) {
+      for (let x = r.x0; x <= r.x1; x++) {
+        if (clearing) {
+          ctx.fillStyle = "rgba(255, 80, 80, 0.35)";
+          ctx.fillRect(x * s, y * s, s, s);
+        } else {
+          drawTile(state.tile, x, y, 0.6);
+        }
+      }
+    }
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(r.x0 * s + 1, r.y0 * s + 1, (r.x1 - r.x0 + 1) * s - 2, (r.y1 - r.y0 + 1) * s - 2);
+  }
+
+  for (const spawn of SPAWNS) {
+    const p = map.spawns[spawn.id];
+    if (!p) continue;
+    ctx.globalAlpha = 0.85;
+    ctx.fillStyle = spawn.color;
+    ctx.fillRect(p.x * s + 2, p.y * s + 2, s - 4, s - 4);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = "#000";
+    ctx.font = `bold ${Math.max(8, Math.floor(s * 0.55))}px system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(spawn.mark, p.x * s + s / 2, p.y * s + s / 2 + 1);
+  }
+
+  if (state.grid) {
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.15)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = 1; x < map.width; x++) {
+      ctx.moveTo(x * s + 0.5, 0);
+      ctx.lineTo(x * s + 0.5, canvas.height);
+    }
+    for (let y = 1; y < map.height; y++) {
+      ctx.moveTo(0, y * s + 0.5);
+      ctx.lineTo(canvas.width, y * s + 0.5);
+    }
+    ctx.stroke();
+  }
+
+  if (state.hover && !drag?.rect) {
+    const { x, y } = state.hover;
+    if (state.tool === "paint" && state.tile && !drag) drawTile(state.tile, x, y, 0.5);
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x * s + 1, y * s + 1, s - 2, s - 2);
+  }
+
+  renderStatus();
+}
+
+function renderStatus() {
+  const parts = [];
+  if (state.hover) {
+    const { x, y } = state.hover;
+    const under = LAYERS.map((l) => state.map.layers[l][y][x])
+      .map((t, i) => (t ? `${LAYERS[i]}: ${t}` : null))
+      .filter(Boolean);
+    parts.push(`${x}, ${y}${under.length ? `  (${under.join(", ")})` : ""}`);
+  }
+  parts.push(`layer: ${state.layer}`);
+  parts.push(`tile: ${state.tile ?? "none"}`);
+  parts.push(`${state.map.width}×${state.map.height}`);
+  const status = $("#status");
+  status.textContent = parts.join("   |   ");
+  if (state.dirty) {
+    const dirty = document.createElement("span");
+    dirty.className = "dirty";
+    dirty.textContent = "   |   unsaved changes";
+    status.append(dirty);
+  }
+  if (state.message) {
+    const msg = document.createElement("span");
+    msg.className = state.message.error ? "error" : "";
+    msg.textContent = `   |   ${state.message.text}`;
+    status.append(msg);
+  }
+}
+
+function flash(text, error = false) {
+  state.message = { text, error };
+  requestRender();
+  clearTimeout(flash.timer);
+  flash.timer = setTimeout(() => {
+    state.message = null;
+    requestRender();
+  }, 4000);
+}
+
+// ------------------------------------------------------------------ editing
+
+function cellAt(event, clamp = false) {
+  const rect = canvas.getBoundingClientRect();
+  const s = cellPx();
+  let x = Math.floor((event.clientX - rect.left) / s);
+  let y = Math.floor((event.clientY - rect.top) / s);
+  const { width, height } = state.map;
+  if (clamp) {
+    x = Math.min(width - 1, Math.max(0, x));
+    y = Math.min(height - 1, Math.max(0, y));
+  }
+  return x >= 0 && y >= 0 && x < width && y < height ? { x, y } : null;
+}
+
+function setCell({ x, y }, tile) {
+  state.map.layers[state.layer][y][x] = tile;
+}
+
+/** Visits every cell on the line from a to b, so fast drags leave no gaps. */
+function forLine(a, b, visit) {
+  let { x, y } = a;
+  const dx = Math.abs(b.x - x);
+  const dy = -Math.abs(b.y - y);
+  const sx = x < b.x ? 1 : -1;
+  const sy = y < b.y ? 1 : -1;
+  let err = dx + dy;
+  for (;;) {
+    visit({ x, y });
+    if (x === b.x && y === b.y) return;
+    const e2 = 2 * err;
+    if (e2 >= dy) {
+      err += dy;
+      x += sx;
+    }
+    if (e2 <= dx) {
+      err += dx;
+      y += sy;
+    }
+  }
+}
+
+/** Picks the tile under the cursor, preferring the active layer. */
+function pick({ x, y }) {
+  const other = LAYERS.find((l) => l !== state.layer);
+  const tile = state.map.layers[state.layer][y][x] ?? state.map.layers[other][y][x];
+  if (tile) selectTile(tile);
+}
+
+canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+// Stops middle-click from starting the browser's auto-scroll, so it can pick tiles.
+canvas.addEventListener("mousedown", (e) => {
+  if (e.button === 1) e.preventDefault();
+});
+
+canvas.addEventListener("pointerdown", (e) => {
+  const cell = cellAt(e);
+  if (!cell || state.drag) return;
+  if (e.button === 1 || (e.button === 0 && e.altKey)) {
+    e.preventDefault();
+    pick(cell);
+    return;
+  }
+  if (e.button !== 0 && e.button !== 2) return;
+
+  const erase = e.button === 2 || state.tool === "erase";
+  const before = beginEdit();
+
+  if (state.tool.startsWith("spawn:")) {
+    state.map.spawns[state.tool.slice("spawn:".length)] = erase ? null : cell;
+    commitEdit(before);
+    return;
+  }
+  if (!erase && !state.tile) {
+    flash("Pick a tile from the palette first", true);
+    return;
+  }
+
+  canvas.setPointerCapture(e.pointerId);
+  state.drag = { before, erase, rect: state.tool === "rect", start: cell, last: cell };
+  if (!state.drag.rect) setCell(cell, erase ? null : state.tile);
+  requestRender();
+});
+
+canvas.addEventListener("pointermove", (e) => {
+  state.hover = cellAt(e);
+  const drag = state.drag;
+  if (drag) {
+    const cell = cellAt(e, true);
+    if (!drag.rect) forLine(drag.last, cell, (c) => setCell(c, drag.erase ? null : state.tile));
+    drag.last = cell;
+  }
+  requestRender();
+});
+
+function endDrag() {
+  const drag = state.drag;
+  if (!drag) return;
+  if (drag.rect) {
+    const r = rectBetween(drag.start, drag.last);
+    for (let y = r.y0; y <= r.y1; y++) {
+      for (let x = r.x0; x <= r.x1; x++) setCell({ x, y }, drag.erase ? null : state.tile);
+    }
+  }
+  state.drag = null;
+  commitEdit(drag.before);
+  requestRender();
+}
+
+canvas.addEventListener("pointerup", endDrag);
+canvas.addEventListener("pointercancel", endDrag);
+canvas.addEventListener("pointerleave", () => {
+  state.hover = null;
+  requestRender();
+});
+
+// ------------------------------------------------------------------- tools
+
+function setTool(tool) {
+  state.tool = tool;
+  for (const b of document.querySelectorAll("[data-tool]")) {
+    b.classList.toggle("active", b.dataset.tool === tool);
+  }
+  requestRender();
+}
+
+function setLayer(layer) {
+  state.layer = layer;
+  for (const b of document.querySelectorAll("[data-layer]")) {
+    b.classList.toggle("active", b.dataset.layer === layer);
+  }
+  requestRender();
+}
+
+function selectTile(name) {
+  state.tile = name;
+  if (state.tool !== "paint" && state.tool !== "rect") setTool("paint");
+  for (const b of document.querySelectorAll(".tile")) {
+    b.classList.toggle("selected", b.dataset.tile === name);
+  }
+  requestRender();
+}
+
+function setZoom(direction) {
+  const i = ZOOMS.indexOf(state.zoom) + direction;
+  if (i < 0 || i >= ZOOMS.length) return;
+  state.zoom = ZOOMS[i];
+  sizeCanvas();
+}
+
+function buildToolbar() {
+  const tools = $("#tools");
+  for (const spawn of SPAWNS) {
+    const b = document.createElement("button");
+    b.dataset.tool = `spawn:${spawn.id}`;
+    b.title = `Place the ${spawn.label} start (${spawn.key}). Right-click removes it.`;
+    b.textContent = spawn.label;
+    b.style.borderBottom = `3px solid ${spawn.color}`;
+    tools.append(b);
+  }
+  for (const b of document.querySelectorAll("[data-tool]")) {
+    b.addEventListener("click", () => setTool(b.dataset.tool));
+  }
+
+  const layers = $("#layers");
+  for (const l of LAYERS) {
+    const b = document.createElement("button");
+    b.dataset.layer = l;
+    b.textContent = l[0].toUpperCase() + l.slice(1);
+    b.addEventListener("click", () => setLayer(l));
+    layers.append(b);
+  }
+
+  $("#undo").addEventListener("click", undo);
+  $("#redo").addEventListener("click", redo);
+  $("#zoom-in").addEventListener("click", () => setZoom(1));
+  $("#zoom-out").addEventListener("click", () => setZoom(-1));
+  $("#grid").addEventListener("change", (e) => {
+    state.grid = e.target.checked;
+    requestRender();
+  });
+  $("#dim").addEventListener("change", (e) => {
+    state.dim = e.target.checked;
+    requestRender();
+  });
+
+  $("#resize").addEventListener("click", () => {
+    const size = readSize();
+    if (!size) return;
+    const before = beginEdit();
+    setMap(resizeMap(state.map, size.width, size.height));
+    commitEdit(before);
+  });
+  $("#new").addEventListener("click", () => {
+    const size = readSize();
+    if (!size || !confirmDiscard()) return;
+    const before = beginEdit();
+    setMap(newMap(size.width, size.height));
+    commitEdit(before);
+  });
+
+  $("#map-name").value = state.name;
+  $("#map-name").addEventListener("input", (e) => (state.name = e.target.value.trim()));
+  $("#save").addEventListener("click", save);
+  $("#load").addEventListener("click", () => {
+    const name = $("#map-list").value;
+    if (name && confirmDiscard()) load(name);
+  });
+}
+
+function readSize() {
+  const width = Number($("#width").value);
+  const height = Number($("#height").value);
+  const ok = (n) => Number.isInteger(n) && n >= 1 && n <= 1000;
+  if (ok(width) && ok(height)) return { width, height };
+  flash("Width and height must be whole numbers from 1 to 1000", true);
+  return null;
+}
+
+function buildPalette() {
+  const byCategory = new Map();
+  for (const [name, f] of Object.entries(frames)) {
+    if (!byCategory.has(f.category)) byCategory.set(f.category, []);
+    byCategory.get(f.category).push(name);
+  }
+
+  const root = $("#palette-tiles");
+  for (const [category, names] of byCategory) {
+    const section = document.createElement("details");
+    section.open = true;
+    const summary = document.createElement("summary");
+    summary.textContent = category.replace(/_/g, " ");
+    const tiles = document.createElement("div");
+    tiles.className = "tiles";
+
+    for (const name of names) {
+      const f = frames[name];
+      const preview = document.createElement("canvas");
+      preview.width = f.w * 2;
+      preview.height = f.h * 2;
+      const pctx = preview.getContext("2d");
+      pctx.imageSmoothingEnabled = false;
+      pctx.drawImage(sheet, f.x, f.y, f.w, f.h, 0, 0, preview.width, preview.height);
+
+      const button = document.createElement("button");
+      button.className = "tile";
+      button.title = name;
+      button.dataset.tile = name;
+      button.append(preview);
+      button.addEventListener("click", () => selectTile(name));
+      tiles.append(button);
+    }
+    section.append(summary, tiles);
+    root.append(section);
+  }
+
+  $("#filter").addEventListener("input", (e) => {
+    const query = e.target.value.trim().toLowerCase();
+    for (const section of root.children) {
+      let visible = 0;
+      for (const b of section.querySelectorAll(".tile")) {
+        const match = !query || b.dataset.tile.includes(query);
+        b.hidden = !match;
+        if (match) visible++;
+      }
+      section.hidden = visible === 0;
+    }
+  });
+}
+
+// ---------------------------------------------------------------- files
+
+function confirmDiscard() {
+  return !state.dirty || confirm("Discard unsaved changes?");
+}
+
+async function refreshMapList(selected) {
+  const names = await (await fetch("/api/maps")).json();
+  const list = $("#map-list");
+  list.replaceChildren(
+    ...names.map((n) => {
+      const option = document.createElement("option");
+      option.value = option.textContent = n;
+      return option;
+    }),
+  );
+  if (selected && names.includes(selected)) list.value = selected;
+  return names;
+}
+
+async function load(name) {
+  try {
+    const res = await fetch(`/assets/maps/${encodeURIComponent(name)}.json`);
+    if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+    const { map, removed } = deserialize(await res.json());
+    setMap(map);
+    state.name = state.savedName = name;
+    $("#map-name").value = name;
+    state.undo = [];
+    state.redo = [];
+    // Emptied cells only reach the file when the map is saved.
+    state.dirty = removed > 0;
+    flash(
+      removed
+        ? `Loaded ${name}. Emptied ${removed} cell${removed === 1 ? "" : "s"} using removed tiles; save to keep that.`
+        : `Loaded ${name}`,
+    );
+  } catch (err) {
+    flash(`Could not load ${name}: ${err.message}`, true);
+  }
+}
+
+async function save() {
+  const name = state.name;
+  if (!MAP_NAME.test(name)) {
+    flash("Map names may only use letters, digits, - and _", true);
+    return;
+  }
+  const existing = [...$("#map-list").options].map((o) => o.value);
+  if (name !== state.savedName && existing.includes(name) && !confirm(`Overwrite the map "${name}"?`)) {
+    return;
+  }
+  try {
+    const res = await fetch(`/api/maps/${encodeURIComponent(name)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: serialize(state.map),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    state.savedName = name;
+    state.dirty = false;
+    await refreshMapList(name);
+    flash(`Saved assets/maps/${name}.json`);
+  } catch (err) {
+    flash(`Save failed: ${err.message}`, true);
+  }
+}
+
+// ------------------------------------------------------------ keyboard
+
+document.addEventListener("keydown", (e) => {
+  const mod = e.ctrlKey || e.metaKey;
+  const key = e.key.toLowerCase();
+  if (mod && key === "s") {
+    e.preventDefault();
+    save();
+    return;
+  }
+  if (e.target.matches("input, select, textarea")) return;
+  if (mod && key === "z") {
+    e.preventDefault();
+    e.shiftKey ? redo() : undo();
+    return;
+  }
+  if (mod && key === "y") {
+    e.preventDefault();
+    redo();
+    return;
+  }
+  if (mod || e.altKey) return;
+
+  const spawn = SPAWNS.find((s) => s.key === key);
+  if (spawn) return setTool(`spawn:${spawn.id}`);
+  switch (key) {
+    case "b":
+      return setTool("paint");
+    case "r":
+      return setTool("rect");
+    case "e":
+      return setTool("erase");
+    case "l":
+      return setLayer(LAYERS[(LAYERS.indexOf(state.layer) + 1) % LAYERS.length]);
+    case "g":
+      $("#grid").checked = state.grid = !state.grid;
+      return requestRender();
+    case "+":
+    case "=":
+      return setZoom(1);
+    case "-":
+      return setZoom(-1);
+  }
+});
+
+window.addEventListener("beforeunload", (e) => {
+  if (state.dirty) e.preventDefault();
+});
+
+// ---------------------------------------------------------------- start
+
+async function start() {
+  const [sheetData, available, image] = await Promise.all([
+    fetch(`/${SPRITESHEET}`).then((r) => r.json()),
+    fetch("/api/tiles").then((r) => r.json()),
+    new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error(`could not load ${SHEET_IMAGE}`));
+      img.src = `/${SHEET_IMAGE}`;
+    }),
+  ]);
+  const present = new Set(available);
+  frames = Object.fromEntries(
+    Object.entries(sheetData.frames).filter(([name, f]) => present.has(`${f.category}/${name}`)),
+  );
+  tileSize = sheetData.meta?.tile_size ?? 16;
+  sheet = image;
+
+  buildToolbar();
+  buildPalette();
+  setTool("paint");
+  setLayer("main");
+
+  const names = await refreshMapList();
+  const first = names.includes(state.name) ? state.name : names[0];
+  if (first) {
+    await load(first);
+  } else {
+    setMap(newMap(DEFAULT_SIZE.width, DEFAULT_SIZE.height));
+  }
+}
+
+start().catch((err) => {
+  document.body.textContent = `Map editor failed to start: ${err.message}`;
+  console.error(err);
+});

@@ -25,6 +25,10 @@ How to use it:
 - Game loop: either `Screen.display(loopFn)` (auto clear/flip) or manual `Screen.clear()` / `Screen.flip()`. See `docs/athena/api/screen.md` and `api/pads.md` for input polling.
 - Memory is tight. Resources like `Image`, `Video` and ODE bodies have `free()` for immediate release; otherwise the garbage collector handles them.
 
+## Map editor
+
+`tools/map-editor/` is a desktop tool (Node + browser) for drawing platformer maps. It never runs on the PS2 and `copy-game.sh` does not copy it, so browser and Node APIs are fine there. The PS2 rules above don't apply to it. It saves maps to `assets/maps/<name>.json`, which the game loads. The format is in `tools/map-editor/README.md`.
+
 ## Docs maintenance
 
 - `docs/athena/` was generated from the upstream README and `docs/` on 2026-10-30. Content is verbatim, split per module.

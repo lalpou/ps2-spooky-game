@@ -1,0 +1,69 @@
+# Map editor
+
+A tile map editor for the platformer. It runs on your own computer, not on the PS2. `copy-game.sh` never copies `tools/`. Only the maps it saves to `assets/maps/` go to the PS2.
+
+## Run it
+
+Needs Node.js 18 or later, with no packages to install. From the project root:
+
+```sh
+node tools/map-editor/server.mjs
+```
+
+Then open http://localhost:8080/. Set `PORT=9000` in front of the command to use another port. The server only listens on this machine.
+
+## Using it
+
+Pick a tile in the palette on the left and paint on the grid. The map has two layers:
+
+- **Main**: the level itself (ground, platforms, hazards, pickups).
+- **Back**: scenery drawn behind it.
+
+The layer you aren't editing is dimmed. Turn that off with "Dim other layer".
+
+The palette only offers tiles whose PNG is still in `assets/pixel-platformer/<category>/`. To drop a tile, delete its PNG and reload the page. If a loaded map uses a deleted tile, those cells are cleared and the map is marked unsaved, so the change reaches the file only when you save.
+
+| Action | Mouse / key |
+|---|---|
+| Brush: paint, right-drag to erase | B |
+| Rect: fill a rectangle, right-drag to clear one | R |
+| Eraser | E |
+| Place player 1 / player 2 start, right-click removes it | 1 / 2 |
+| Pick the tile under the cursor | Middle-click or Alt+click |
+| Switch layer | L |
+| Undo / redo | Ctrl+Z / Ctrl+Shift+Z |
+| Save | Ctrl+S |
+| Zoom | + / − |
+| Grid on/off | G |
+
+Resize keeps the bottom-left corner in place, so rows are added or removed at the top.
+
+Tiles larger than one cell, such as the 32×32 doors, are placed with their top-left corner in the cell you click.
+
+## Map format
+
+Maps are saved as `assets/maps/<name>.json`:
+
+```json
+{
+  "version": 1,
+  "tileSize": 16,
+  "width": 40,
+  "height": 15,
+  "spritesheet": "assets/pixel-platformer/spritesheet.json",
+  "palette": ["snowdirt_top", "snowdirt_center"],
+  "spawns": { "player1": { "x": 2, "y": 12 }, "player2": null },
+  "layers": {
+    "back": [[0, 0, 0], ...],
+    "main": [[0, 1, 1], ...]
+  }
+}
+```
+
+- `layers.<name>[y][x]` is a row-major grid of numbers: `0` is empty and `n` is `palette[n - 1]`.
+- Rows run top to bottom, and cell `(x, y)` covers pixels `x * tileSize` to `(x + 1) * tileSize`.
+- Palette entries are frame names in `spritesheet.json`. Each frame there has its position on `spritesheet.png` (`x`, `y`, `w`, `h`) and a `category` (`terrain`, `platforms`, `hazards` and so on). The game can use the category to decide what is solid.
+- `spawns` holds cell positions, or `null` when a start isn't placed. The game starts each player at the top-left of their cell, and unplaced starts default to the bottom-left of the level.
+- In the game (`src/level.js`), main-layer tiles in the `terrain` and `platforms` categories are solid. Everything else, and the whole back layer, is scenery.
+
+In the game, a map can be loaded with `JSON.parse(std.loadFile("assets/maps/level1.json"))`.
