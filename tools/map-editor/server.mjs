@@ -15,6 +15,7 @@ const ASSETS_DIR = path.join(ROOT, "assets");
 const MAPS_DIR = path.join(ASSETS_DIR, "maps");
 // One folder per sprite sheet category. Only sprites still in these folders are offered.
 const TILES_DIR = path.join(ASSETS_DIR, "pixel-platformer");
+const BACKGROUNDS_DIR = path.join(ASSETS_DIR, "backgrounds");
 
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.PORT) || 8080;
@@ -81,6 +82,17 @@ async function listTiles() {
   return tiles.sort();
 }
 
+/** @returns {Promise<string[]>} paths of the background images, as maps refer to them */
+async function listBackgrounds() {
+  try {
+    const files = await readdir(BACKGROUNDS_DIR);
+    return files.filter((f) => f.toLowerCase().endsWith(".png")).sort().map((f) => `assets/backgrounds/${f}`);
+  } catch (err) {
+    if (err.code === "ENOENT") return [];
+    throw err;
+  }
+}
+
 function readBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -125,6 +137,9 @@ async function handle(req, res) {
   if (!ALLOWED_HOSTS.has(req.headers.host)) return send(res, 403, "Forbidden host");
   const { pathname } = new URL(req.url, `http://${req.headers.host}`);
 
+  if (pathname === "/api/backgrounds" && req.method === "GET") {
+    return send(res, 200, JSON.stringify(await listBackgrounds()), TYPES[".json"]);
+  }
   if (pathname === "/api/tiles" && req.method === "GET") {
     return send(res, 200, JSON.stringify(await listTiles()), TYPES[".json"]);
   }

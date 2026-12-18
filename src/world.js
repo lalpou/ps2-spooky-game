@@ -9,6 +9,11 @@ const MAP_PATHS = [
   "assets/maps/level1.json",
   "assets/maps/level2.json",
   "assets/maps/level3.json",
+  "assets/maps/level4.json", // Summit
+  "assets/maps/level5.json", // Glacier Crossing
+  "assets/maps/level6.json", // Frost Spire
+  "assets/maps/level7.json", // Ice Cavern
+  "assets/maps/level8.json", // Snow Village
 ];
 /** Rounds a player needs to win the match: best of 5. */
 export const ROUNDS_TO_WIN = 3;

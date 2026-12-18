@@ -2,8 +2,15 @@
 // sprite sheet onto a grid and saves maps as JSON in assets/maps/.
 // See README.md for the file format.
 
+/** The map's own sprite sheet. Its tiles are offered only while their PNG is in its category folder. */
 const SPRITESHEET = "assets/pixel-platformer/spritesheet.json";
-const SHEET_IMAGE = "assets/pixel-platformer/spritesheet.png";
+/**
+ * Extra sprite sheets, named "<prefix><name>" in a map's palette. Must match
+ * EXTRA_SHEETS in src/level.js, which draws them the same way.
+ */
+const EXTRA_SHEETS = [{ prefix: "xmas/", json: "assets/christmas/spritesheet_all.json" }];
+/** Sprites that hang from the top of their cell; everything else stands on its bottom. Same as src/level.js. */
+const HANGING = /^(?:xmas\/)?(icicles?|garland_|stocking_|bell_|ornament_)/;
 // "back" is drawn behind everything (scenery), "main" is the level itself.
 const LAYERS = ["back", "main"];
 // Start positions the game reads from `spawns`. Add more here if needed.
@@ -14,6 +21,11 @@ const SPAWNS = [
 const DEFAULT_SIZE = { width: 40, height: 15 };
 // In the game every main-layer tile is solid, so a start needs an empty main-layer cell.
 const SOLID_LAYER = "main";
+/** Palette categories that are only decoration: they go on the back layer, never the solid one. */
+const DECORATION_CATEGORIES = new Set(["ice", "christmas", "christmas tiles"]);
+/** Palette categories that are obstacles: they go on the solid layer. */
+const OBSTACLE_CATEGORIES = new Set(["terrain", "platforms"]);
+const isDecoration = (name) => DECORATION_CATEGORIES.has(frames[name]?.category);
 const ZOOMS = [1, 2, 3, 4, 6, 8];
 const MAX_UNDO = 200;
 const SKY = "#8fb8d8";
@@ -24,14 +36,18 @@ const canvas = $("#canvas");
 const ctx = canvas.getContext("2d");
 
 /**
- * Frames from spritesheet.json whose PNG is still in its category folder
- * (assets/pixel-platformer/<category>/<name>.png). Deleting a PNG there
- * removes that tile from the editor.
- * @type {Record<string, {x: number, y: number, w: number, h: number, category: string}>}
+ * Every sprite that can be placed, by palette name. Pixel Platformer frames
+ * only while their PNG is still in its category folder
+ * (assets/pixel-platformer/<category>/<name>.png); deleting a PNG there
+ * removes that tile from the editor. cw and ch are the size in cells.
+ * @type {Record<string, {img: HTMLImageElement, x: number, y: number, w: number, h: number,
+ *   cw: number, ch: number, category: string, hanging: boolean, inPalette: boolean}>}
  */
 let frames = {};
-let sheet = null;
+/** Pixels per cell in the map's own sheet. */
 let tileSize = 16;
+/** @type {Map<string, HTMLImageElement>} loaded backgrounds by path */
+const backgroundImages = new Map();
 
 const state = {
   map: null,
@@ -63,6 +79,8 @@ function newMap(width, height) {
     height,
     layers: Object.fromEntries(LAYERS.map((l) => [l, emptyGrid(width, height)])),
     spawns: Object.fromEntries(SPAWNS.map((s) => [s.id, null])),
+    /** @type {string | null} image path drawn behind the level */
+    background: null,
   };
 }
 
@@ -85,7 +103,7 @@ function resizeMap(map, width, height) {
     const inside = p && p.x < width && moved(p.y) >= 0 && moved(p.y) < height;
     spawns[id] = inside ? { x: p.x, y: moved(p.y) } : null;
   }
-  return { width, height, layers, spawns };
+  return { width, height, layers, spawns, background: map.background };
 }
 
 /**
@@ -114,6 +132,7 @@ function serialize(map) {
   "width": ${map.width},
   "height": ${map.height},
   "spritesheet": ${JSON.stringify(SPRITESHEET)},
+  "background": ${JSON.stringify(map.background ?? null)},
   "palette": ${JSON.stringify(palette)},
   "spawns": ${JSON.stringify(map.spawns)},
   "layers": {
@@ -146,6 +165,7 @@ function deserialize(data) {
     }
   }
   for (const s of SPAWNS) map.spawns[s.id] = data.spawns?.[s.id] ?? null;
+  map.background = data.background ?? null;
   return { map, removed };
 }
 
@@ -197,7 +217,22 @@ function setMap(map) {
   state.map = map;
   $("#width").value = map.width;
   $("#height").value = map.height;
+  $("#background").value = map.background ?? "";
   sizeCanvas();
+}
+
+/** @returns {HTMLImageElement | null} the map's background once it has loaded */
+function backgroundImage() {
+  const path = state.map.background;
+  if (!path) return null;
+  if (!backgroundImages.has(path)) {
+    const img = new Image();
+    img.onload = requestRender;
+    img.src = `/${path}`;
+    backgroundImages.set(path, img);
+  }
+  const img = backgroundImages.get(path);
+  return img.complete && img.naturalWidth ? img : null;
 }
 
 function sizeCanvas() {
@@ -207,12 +242,15 @@ function sizeCanvas() {
   requestRender();
 }
 
+/** Centred on its cell and standing on the cell's bottom, or hanging from its top, as in the game. */
 function drawTile(name, x, y, alpha = 1) {
   const s = cellPx();
   const f = frames[name];
   if (!f) return; // removed from the tile folders
+  const left = x + 0.5 - f.cw / 2;
+  const top = f.hanging ? y : y + 1 - f.ch;
   ctx.globalAlpha = alpha;
-  ctx.drawImage(sheet, f.x, f.y, f.w, f.h, x * s, y * s, f.w * state.zoom, f.h * state.zoom);
+  ctx.drawImage(f.img, f.x, f.y, f.w, f.h, left * s, top * s, f.cw * s, f.ch * s);
   ctx.globalAlpha = 1;
 }
 
@@ -230,8 +268,19 @@ function render() {
   const { map } = state;
   const s = cellPx();
   ctx.imageSmoothingEnabled = false;
-  ctx.fillStyle = SKY;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const bg = backgroundImage();
+  if (bg) {
+    // Covers the canvas like the game covers the screen, centred.
+    const scale = Math.max(canvas.width / bg.naturalWidth, canvas.height / bg.naturalHeight);
+    const w = bg.naturalWidth * scale;
+    const h = bg.naturalHeight * scale;
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(bg, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+    ctx.imageSmoothingEnabled = false;
+  } else {
+    ctx.fillStyle = SKY;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
 
   for (const l of LAYERS) {
     const alpha = state.dim && l !== state.layer ? 0.35 : 1;
@@ -441,6 +490,10 @@ canvas.addEventListener("pointerdown", (e) => {
     flash("Pick a tile from the palette first", true);
     return;
   }
+  if (!erase && state.layer === SOLID_LAYER && isDecoration(state.tile)) {
+    flash("Decorations go on the Back layer (L); only terrain and platforms are obstacles", true);
+    return;
+  }
 
   canvas.setPointerCapture(e.pointerId);
   state.drag = { before, erase, rect: state.tool === "rect", start: cell, last: cell };
@@ -501,6 +554,10 @@ function setLayer(layer) {
 function selectTile(name) {
   state.tile = name;
   if (state.tool !== "paint" && state.tool !== "rect") setTool("paint");
+  // Decorations belong on the back layer and obstacles on the solid one, so switch for them.
+  const category = frames[name]?.category;
+  if (DECORATION_CATEGORIES.has(category)) setLayer("back");
+  else if (OBSTACLE_CATEGORIES.has(category)) setLayer(SOLID_LAYER);
   for (const b of document.querySelectorAll(".tile")) {
     b.classList.toggle("selected", b.dataset.tile === name);
   }
@@ -512,6 +569,24 @@ function setZoom(direction) {
   if (i < 0 || i >= ZOOMS.length) return;
   state.zoom = ZOOMS[i];
   sizeCanvas();
+}
+
+async function buildBackgroundPicker() {
+  const select = $("#background");
+  const paths = await (await fetch("/api/backgrounds")).json();
+  select.replaceChildren(
+    ...["", ...paths].map((path) => {
+      const option = document.createElement("option");
+      option.value = path;
+      option.textContent = path ? path.split("/").pop().replace(/\.png$/, "") : "sky colour";
+      return option;
+    }),
+  );
+  select.addEventListener("change", () => {
+    const before = beginEdit();
+    state.map.background = select.value || null;
+    commitEdit(before);
+  });
 }
 
 function buildToolbar() {
@@ -586,6 +661,7 @@ function readSize() {
 function buildPalette() {
   const byCategory = new Map();
   for (const [name, f] of Object.entries(frames)) {
+    if (!f.inPalette) continue;
     if (!byCategory.has(f.category)) byCategory.set(f.category, []);
     byCategory.get(f.category).push(name);
   }
@@ -601,12 +677,14 @@ function buildPalette() {
 
     for (const name of names) {
       const f = frames[name];
+      // 32 px per cell, shrunk to fit 64 px for big props.
+      const scale = 32 * Math.min(1, 64 / (32 * Math.max(f.cw, f.ch)));
       const preview = document.createElement("canvas");
-      preview.width = f.w * 2;
-      preview.height = f.h * 2;
+      preview.width = Math.max(1, Math.round(f.cw * scale));
+      preview.height = Math.max(1, Math.round(f.ch * scale));
       const pctx = preview.getContext("2d");
       pctx.imageSmoothingEnabled = false;
-      pctx.drawImage(sheet, f.x, f.y, f.w, f.h, 0, 0, preview.width, preview.height);
+      pctx.drawImage(f.img, f.x, f.y, f.w, f.h, 0, 0, preview.width, preview.height);
 
       const button = document.createElement("button");
       button.className = "tile";
@@ -753,25 +831,45 @@ window.addEventListener("beforeunload", (e) => {
 
 // ---------------------------------------------------------------- start
 
+/**
+ * Loads a sprite sheet in either format: Pixel Platformer ({meta: {image, tile_size}, frames})
+ * or Christmas ({image, grid_px, sprites, animations}). Animated sprites show their first frame.
+ * @returns {Promise<{cellPixels: number, frames: Record<string, object>}>}
+ */
+async function loadSheet(jsonPath, prefix) {
+  const sheet = await (await fetch(`/${jsonPath}`)).json();
+  const imagePath = jsonPath.replace(/[^/]*$/, sheet.meta?.image ?? sheet.image);
+  const img = await new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error(`could not load ${imagePath}`));
+    image.src = `/${imagePath}`;
+  });
+  const cellPixels = sheet.meta?.tile_size ?? sheet.grid_px;
+  const laterFrames = new Set(Object.values(sheet.animations ?? {}).flatMap((a) => a.frames.slice(1)));
+  const out = {};
+  for (const [name, f] of Object.entries(sheet.frames ?? sheet.sprites)) {
+    const key = prefix + name;
+    const category = f.category ?? (name.startsWith("tile_") ? "christmas tiles" : "christmas");
+    out[key] = {
+      img, x: f.x, y: f.y, w: f.w, h: f.h, cw: f.w / cellPixels, ch: f.h / cellPixels,
+      category, hanging: HANGING.test(key), inPalette: !laterFrames.has(name),
+    };
+  }
+  return { cellPixels, frames: out };
+}
+
 async function start() {
-  const [sheetData, available, image] = await Promise.all([
-    fetch(`/${SPRITESHEET}`).then((r) => r.json()),
-    fetch("/api/tiles").then((r) => r.json()),
-    new Promise((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => resolve(img);
-      img.onerror = () => reject(new Error(`could not load ${SHEET_IMAGE}`));
-      img.src = `/${SHEET_IMAGE}`;
-    }),
-  ]);
-  const present = new Set(available);
-  frames = Object.fromEntries(
-    Object.entries(sheetData.frames).filter(([name, f]) => present.has(`${f.category}/${name}`)),
-  );
-  tileSize = sheetData.meta?.tile_size ?? 16;
-  sheet = image;
+  const available = new Set(await (await fetch("/api/tiles")).json());
+  const own = await loadSheet(SPRITESHEET, "");
+  tileSize = own.cellPixels;
+  for (const [name, f] of Object.entries(own.frames)) {
+    if (available.has(`${f.category}/${name}`)) frames[name] = f;
+  }
+  for (const extra of EXTRA_SHEETS) Object.assign(frames, (await loadSheet(extra.json, extra.prefix)).frames);
 
   buildToolbar();
+  await buildBackgroundPicker();
   buildPalette();
   setTool("paint");
   setLayer("main");

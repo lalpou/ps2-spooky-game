@@ -9,26 +9,70 @@ const LAYERS = ["back", "main"];
 const SPAWN_IDS = ["player1", "player2"];
 /** Main-layer tiles with names starting with this are slippery ice: the glacier bricks and platforms. */
 const ICE_PREFIX = "glacier_";
-/** Same sky colour as the map editor. */
+/** Same sky colour as the map editor, for maps without a background. */
 const SKY_COLOR = Color.new(143, 184, 216, 128);
+/**
+ * Extra sprite sheets besides the map's own. Their sprites are named
+ * "<prefix><name>" in a map's palette. Must match SHEETS in tools/map-editor/editor.js.
+ */
+const EXTRA_SHEETS = [{ prefix: "xmas/", json: "assets/christmas/spritesheet_all.json" }];
+/** Sprites that hang from the top of their cell; everything else stands on its bottom. */
+const HANGING = /^(?:xmas\/)?(icicles?|garland_|stocking_|bell_|ornament_)/;
 
-/** @type {Map<string, {sheet: any, image: Image}>} sprite sheets by path, shared by every level using them */
-const sheets = new Map();
+/** @type {Map<string, Map<string, object>>} sprite sheets by JSON path, loaded once and shared by all levels */
+const sheetCache = new Map();
+/** @type {Map<string, {image: Image, w: number, h: number}>} backgrounds by path */
+const backgroundCache = new Map();
 
-/** @param {string} path the sheet's JSON; its image sits next to it */
-function loadSheet(path) {
-  let loaded = sheets.get(path);
-  if (!loaded) {
-    const text = std.loadFile(path);
-    if (!text) throw new Error(`Sprite sheet not found: ${path}`);
-    const sheet = JSON.parse(text);
-    const image = new Image(path.replace(/[^/]*$/, sheet.meta.image));
-    // Drawn every frame between the character sheets, so it stays in VRAM instead of being re-uploaded.
-    image.lock();
-    loaded = { sheet, image };
-    sheets.set(path, loaded);
+/**
+ * Loads a sprite sheet once. Handles both the Pixel Platformer format
+ * ({meta: {image, tile_size}, frames}) and the Christmas one ({image, grid_px, sprites, animations}).
+ * @returns {Map<string, {image: Image, x: number, y: number, w: number, h: number, cw: number, ch: number,
+ *   category: string, hanging: boolean, animation: object[] | null, fps: number}>} sprites by palette name
+ */
+function loadSheet(jsonPath, prefix) {
+  if (sheetCache.has(jsonPath)) return sheetCache.get(jsonPath);
+  const text = std.loadFile(jsonPath);
+  if (!text) throw new Error(`Sprite sheet not found: ${jsonPath}`);
+  const sheet = JSON.parse(text);
+  // The sheet's image sits next to its JSON file.
+  const image = new Image(jsonPath.replace(/[^/]*$/, sheet.meta?.image ?? sheet.image));
+  // The map's own tile sheet is drawn every frame between the character sheets, so it
+  // stays in VRAM instead of being re-uploaded. The big Christmas sheet only has a few
+  // props per map and isn't locked, to leave VRAM for everything else.
+  if (prefix === "") image.lock();
+  const cellPixels = sheet.meta?.tile_size ?? sheet.grid_px;
+  const sprites = new Map();
+  for (const [name, f] of Object.entries(sheet.frames ?? sheet.sprites)) {
+    const key = prefix + name;
+    sprites.set(key, {
+      image, x: f.x, y: f.y, w: f.w, h: f.h,
+      cw: f.w / cellPixels, ch: f.h / cellPixels,
+      category: f.category ?? "", hanging: HANGING.test(key), animation: null, fps: 0,
+    });
   }
-  return loaded;
+  // An animation plays when its first frame is placed.
+  for (const anim of Object.values(sheet.animations ?? {})) {
+    const first = sprites.get(prefix + anim.frames[0]);
+    if (first) {
+      first.animation = anim.frames.map((name) => sprites.get(prefix + name));
+      first.fps = anim.fps;
+    }
+  }
+  sheetCache.set(jsonPath, sprites);
+  return sprites;
+}
+
+function loadBackground(path) {
+  if (!backgroundCache.has(path)) {
+    const image = new Image(path);
+    // Backgrounds are opaque; 16 bits per pixel halves their video memory.
+    if (image.bpp === 24) image.optimize();
+    // It's drawn at a size that isn't a whole multiple, so smooth beats blocky here.
+    image.filter = LINEAR;
+    backgroundCache.set(path, { image, w: image.width, h: image.height });
+  }
+  return backgroundCache.get(path);
 }
 
 export class Level {
@@ -49,13 +93,13 @@ export class Level {
     this.height = height;
     this.tileSize = data.tileSize;
 
-    const { sheet, image } = loadSheet(data.spritesheet);
-    this.image = image;
-
+    const sheets = [loadSheet(data.spritesheet, ""), ...EXTRA_SHEETS.map((s) => loadSheet(s.json, s.prefix))];
+    const lookup = (name) => sheets.find((sheet) => sheet.has(name))?.get(name) ?? null;
     // Index n in a layer is palette[n - 1]. Looked up once here so drawing
-    // doesn't search the sprite sheet every frame. Unknown names are skipped.
-    /** @type {({x: number, y: number, w: number, h: number, category: string} | null)[]} */
-    this.frames = [null, ...data.palette.map((name) => sheet.frames[name] ?? null)];
+    // doesn't search the sprite sheets every frame. Unknown names are skipped.
+    this.frames = [null, ...data.palette.map(lookup)];
+    /** @type {{image: Image, w: number, h: number} | null} drawn behind everything, filling the screen */
+    this.background = data.background ? loadBackground(data.background) : null;
     /** @type {number[][][]} back to front, each [y][x] */
     this.layers = LAYERS.map((name) => data.layers[name]).filter(Boolean);
 
@@ -75,14 +119,23 @@ export class Level {
 
     /**
      * Every non-empty tile, back to front, so drawing doesn't walk the empty cells of each layer.
-     * @type {{x: number, y: number, w: number, h: number, frame: {x: number, y: number, w: number, h: number}}[]}
+     * x, y, w, h is where it's drawn, in cells: centred on its cell and standing on the
+     * cell's bottom, or hanging from its top. Same as the map editor.
+     * @type {{x: number, y: number, w: number, h: number, sprite: object}[]}
      */
     this.tiles = [];
     for (const grid of this.layers) {
       for (let y = 0; y < height; y++) {
         for (let x = 0; x < width; x++) {
-          const frame = this.frames[grid[y]?.[x] ?? 0];
-          if (frame) this.tiles.push({ x, y, w: frame.w / this.tileSize, h: frame.h / this.tileSize, frame });
+          const sprite = this.frames[grid[y]?.[x] ?? 0];
+          if (!sprite) continue;
+          this.tiles.push({
+            x: x + 0.5 - sprite.cw / 2,
+            y: sprite.hanging ? y : y + 1 - sprite.ch,
+            w: sprite.cw,
+            h: sprite.ch,
+            sprite,
+          });
         }
       }
     }
@@ -127,22 +180,48 @@ export class Level {
     return false;
   }
 
+  /**
+   * Fills the screen with the background, scaled to cover it. Whatever is
+   * wider than the screen pans slowly with the camera, for a little depth.
+   * @param {import("./camera.js").Camera2D} camera
+   */
+  renderBackground(camera) {
+    const { image, w, h } = this.background;
+    const { width, height } = Screen.getMode();
+    const scale = Math.max(width / w, height / h);
+    const drawW = Math.ceil(w * scale);
+    const drawH = Math.ceil(h * scale);
+    const pan = Math.min(1, Math.max(0, camera.x / this.width));
+    image.width = drawW;
+    image.height = drawH;
+    image.draw(-Math.round((drawW - width) * pan), Math.round((height - drawH) / 2));
+  }
+
   /** @param {import("./camera.js").Camera2D} camera */
   render(camera) {
-    const sky = camera.toScreenRect(0, 0, this.width, this.height);
-    Draw.rect(sky.x, sky.y, sky.w, sky.h, SKY_COLOR);
+    if (this.background) {
+      this.renderBackground(camera);
+    } else {
+      const sky = camera.toScreenRect(0, 0, this.width, this.height);
+      Draw.rect(sky.x, sky.y, sky.w, sky.h, SKY_COLOR);
+    }
 
-    const { image } = this;
     const area = camera.visibleArea();
+    const time = Date.now() / 1000;
     for (const tile of this.tiles) {
-      const { x, y, w, h, frame } = tile;
+      const { x, y, w, h } = tile;
       if (x + w <= area.x0 || x >= area.x1 || y + h <= area.y0 || y >= area.y1) continue;
+      let { sprite } = tile;
+      if (sprite.animation) {
+        sprite = sprite.animation[Math.floor(time * sprite.fps) % sprite.animation.length];
+      }
       const left = camera.toScreenX(x);
       const top = camera.toScreenY(y);
-      image.startx = frame.x;
-      image.starty = frame.y;
-      image.endx = frame.x + frame.w;
-      image.endy = frame.y + frame.h;
+      const { image } = sprite;
+      image.startx = sprite.x;
+      image.starty = sprite.y;
+      image.endx = sprite.x + sprite.w;
+      image.endy = sprite.y + sprite.h;
       image.width = camera.toScreenX(x + w) - left;
       image.height = camera.toScreenY(y + h) - top;
       image.draw(left, top);
