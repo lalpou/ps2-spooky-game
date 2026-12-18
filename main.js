@@ -2,6 +2,7 @@ import { Controller } from "./src/controller.js";
 import { GameState } from "./src/gamestate.js";
 import { World, PLAYER_COLORS } from "./src/world.js";
 import { CharacterSelect } from "./src/characterselect.js";
+import { TitleScreen } from "./src/titlescreen.js";
 import { Menu } from "./src/ui/menu.js";
 import { Label } from "./src/ui/label.js";
 import { Composition } from "./src/ui/composition.js";
@@ -43,13 +44,20 @@ function playMusic(path) {
 
 const margin = 20;
 
-const menu = new Menu(0, 0, 10);
-menu.addOption("Play", () => gamestate.setState(5));
-menu.addOption("Scoreboard", () => gamestate.setState(4));
-menu.addOption("Exit");
+const titleScreen = new TitleScreen();
+const MENU_OPTION_COLOR = Color.new(170, 200, 255, 128);
+const MENU_GAP_BELOW_TITLE = 30;
+
+const menu = new Menu(0, 0, 14);
+const menuOptions = [
+  menu.addOption("Play", () => gamestate.setState(5)),
+  menu.addOption("Scoreboard", () => gamestate.setState(4)),
+  menu.addOption("Exit"),
+];
+for (const option of menuOptions) option.color = MENU_OPTION_COLOR;
 menu.setPos({
-  x: margin,
-  y: canvas.height - menu.size.height - margin,
+  x: (canvas.width - menu.size.width) / 2,
+  y: titleScreen.titleBottom + MENU_GAP_BELOW_TITLE,
 });
 
 let endScreen = null;
@@ -174,7 +182,8 @@ function main_loop() {
   switch (state) {
     case 0:
       if (gameStateChanged) playMusic("assets/_old/halloween-start-music.wav");
-      //menu
+      titleScreen.update(dt);
+      titleScreen.render();
       menu.update(controllerOne.pad);
       menu.render();
       break;
