@@ -1,3 +1,7 @@
+// Stick has to be pushed at least this far down to count, so running with a
+// slightly tilted stick does not crouch.
+const DOWN_THRESHOLD = 0.6;
+
 export class Controller {
   constructor(pad, deadzone) {
     this.pad = Pads.get(pad);
@@ -24,6 +28,11 @@ export class Controller {
     const x = this.pad.lx / 128;
     if (Math.abs(x) < this.deadzone) return 0;
     return Math.max(-1, Math.min(1, x));
+  }
+
+  /** @returns {boolean} true while the D-pad or left stick is held down */
+  isDownHeld() {
+    return this.pad.pressed(Pads.DOWN) || this.pad.ly / 128 > DOWN_THRESHOLD;
   }
 
   update() {

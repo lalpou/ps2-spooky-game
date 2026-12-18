@@ -25,13 +25,28 @@ export class World {
       const spawn = this.level.spawns[i];
       return new Player(spawn.x, spawn.y, PLAYER_COLORS[i]);
     });
+    /** @type {import("./snowball.js").Snowball[]} */
+    this.snowballs = [];
   }
 
   update(dt) {
     const step = Math.min(dt, MAX_DT);
-    this.players.forEach((player, i) =>
-      player.update(step, this.controllers[i], this.level),
-    );
+    this.players.forEach((player, i) => {
+      const snowball = player.update(step, this.controllers[i], this.level);
+      if (snowball) this.snowballs.push(snowball);
+    });
+    for (const snowball of this.snowballs) snowball.update(step, this.level, this.players);
+    this.snowballs = this.snowballs.filter((snowball) => snowball.alive);
+  }
+
+  /**
+   * @returns {number | null} null while more than one player is alive, otherwise
+   * the index of the last player standing, or -1 if nobody is
+   */
+  getWinner() {
+    const alive = this.players.filter((player) => player.alive);
+    if (alive.length > 1) return null;
+    return alive.length === 1 ? this.players.indexOf(alive[0]) : -1;
   }
 
   render() {
@@ -39,5 +54,6 @@ export class World {
 
     this.level.render(this.camera);
     for (const player of this.players) player.render(this.camera);
+    for (const snowball of this.snowballs) snowball.render(this.camera);
   }
 }

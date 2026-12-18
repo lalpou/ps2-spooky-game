@@ -1,3 +1,5 @@
+/** Keeps edges that exactly touch a tile from counting as overlapping it. */
+const EPSILON = 0.0001;
 const TILE_COLOR = Color.new(110, 110, 130, 128);
 const BLOCK_COUNT = 40;
 const MAX_BLOCK_WIDTH = 4;
@@ -58,6 +60,20 @@ export class Level {
   isSolid(x, y) {
     if (x < 0 || y < 0 || x >= this.width || y >= this.height) return true;
     return this.tiles[y * this.width + x] === 1;
+  }
+
+  /**
+   * @returns {boolean} true if the rect overlaps any solid cell; touching edges don't count
+   */
+  overlapsSolid(x, y, w, h) {
+    const x1 = Math.floor(x + w - EPSILON);
+    const y1 = Math.floor(y + h - EPSILON);
+    for (let ty = Math.floor(y + EPSILON); ty <= y1; ty++) {
+      for (let tx = Math.floor(x + EPSILON); tx <= x1; tx++) {
+        if (this.isSolid(tx, ty)) return true;
+      }
+    }
+    return false;
   }
 
   /** @param {import("./camera.js").Camera2D} camera */

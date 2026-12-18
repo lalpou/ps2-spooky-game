@@ -50,6 +50,23 @@ menu.setPos({
   y: canvas.height - menu.size.height - margin,
 });
 
+let endScreen = null;
+
+/** Title above a Retry/Menu menu, centered as one block. */
+function buildEndScreen(title) {
+  const menu = new Menu(0, 0, 10);
+  menu.addOption("Retry", () => gamestate.setState(1));
+  menu.addOption("Menu", () => gamestate.setState(0));
+
+  const screen = new Composition(0, 0, Composition.VERTICAL, 30);
+  screen.addItems(new Label(title, { scale: 2 }), menu);
+  screen.setPos({
+    x: (canvas.width - screen.size.width) / 2,
+    y: (canvas.height - screen.size.height) / 2,
+  });
+  return { menu, screen };
+}
+
 const letters = new Grid(0, 0, 7);
 for (let code = 65; code <= 90; code++) {
   letters.addItems(new Label(String.fromCharCode(code), { scale: 1.5 }));
@@ -109,6 +126,20 @@ const inputLabels = controllers.map(
   (_, i) => new Label("", { color: Color.new(255, 255, 255, 128) }),
 );
 
+const hudLabels = controllers.map(() => new Label(""));
+
+/** Health and snowballs per player, along the bottom: odd players left, even right. */
+function renderHud() {
+  world.players.forEach((player, i) => {
+    const label = hudLabels[i];
+    label.text = `P${i + 1} HP ${player.health} SNOW ${player.snowballs}`;
+    const row = Math.floor(i / 2);
+    const x = i % 2 === 0 ? margin : canvas.width - label.size.width - margin;
+    const y = canvas.height - margin - (row + 1) * (label.size.height + 4);
+    label.render(x, y, player.color);
+  });
+}
+
 function renderInputReadout() {
   controllers.forEach((controller, i) => {
     const { pad } = controller;
@@ -153,8 +184,18 @@ function main_loop() {
       }
       world.update(dt);
       world.render();
+      renderHud();
       if (SHOW_INPUT_READOUT) renderInputReadout();
+      if (world.getWinner() !== null) gamestate.setState(2);
       if (controllerOne.pad.justPressed(Pads.START)) gamestate.setState(0);
+      break;
+    case 2:
+      if (gameStateChanged) {
+        const winner = world.getWinner();
+        endScreen = buildEndScreen(winner >= 0 ? `PLAYER ${winner + 1} WINS` : "DRAW");
+      }
+      endScreen.menu.update(controllerOne.pad);
+      endScreen.screen.render();
       break;
     case 3: {
       const pad = controllerOne.pad;
