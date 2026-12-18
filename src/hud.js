@@ -1,6 +1,8 @@
 // In-game HUD: a panel per player in the top corners, player 1 left and player 2
 // mirrored on the right. Each has a zoomed-in portrait of their character framed
 // in their colour, their health bar, and below the bar the rounds they have won as "2★".
+// Winning a round shows a big star in the middle of the screen that flies to the
+// winner's star, where the number goes up.
 // renderControls draws a bar along the bottom showing which button does what.
 // Sizes are in screen pixels.
 
@@ -54,6 +56,73 @@ const controlsText = new Label("", { color: Color.new(255, 255, 255, 128), scale
 /** Where each control goes, worked out once from the screen size. */
 let controlsLayout = null;
 
+// The star for a won round, in seconds: nothing while the knockout plays, then it
+// pops up in the middle of the screen, stays a moment and flies to the winner's score.
+const AWARD_DELAY = 0.5;
+const AWARD_POP_TIME = 0.25;
+const AWARD_HOLD_TIME = 0.3;
+const AWARD_FLY_TIME = 0.45;
+/** Seconds from a round being won to its star reaching the winner's score. */
+export const AWARD_FLIGHT_TIME = AWARD_DELAY + AWARD_POP_TIME + AWARD_HOLD_TIME + AWARD_FLY_TIME;
+/** Seconds the winner's star stays enlarged after the new one lands on it. */
+export const AWARD_LANDING_TIME = 0.3;
+const AWARD_SIZE = STAR_SIZE * 4;
+/** The pop grows past its size by this factor before settling. */
+const AWARD_OVERSHOOT = 1.25;
+/** Part of the pop spent growing; the rest settles back. */
+const AWARD_GROW_PART = 0.7;
+/** The winner's star is this many times its size the moment the new one lands. */
+const LANDING_SCALE = 1.75;
+
+/** Draws the star centered on a point, at any size. */
+function drawStar(centerX, centerY, size) {
+  const pixels = Math.round(size);
+  if (pixels < 1) return;
+  if (pixels !== STAR_SIZE) {
+    star.width = pixels;
+    star.height = pixels;
+  }
+  star.draw(Math.round(centerX - pixels / 2), Math.round(centerY - pixels / 2));
+  if (pixels !== STAR_SIZE) {
+    star.width = STAR_SIZE;
+    star.height = STAR_SIZE;
+  }
+}
+
+/**
+ * @param {number} time seconds since the round was won, under AWARD_FLIGHT_TIME
+ * @param {number} targetX center of the winner's star
+ * @param {number} targetY
+ */
+function renderAwardFlight(time, targetX, targetY) {
+  const centerX = screenWidth / 2;
+  const centerY = screenHeight / 2;
+  let t = time - AWARD_DELAY;
+  if (t < 0) return;
+  if (t < AWARD_POP_TIME) {
+    const pop = t / AWARD_POP_TIME;
+    const scale =
+      pop < AWARD_GROW_PART
+        ? (pop / AWARD_GROW_PART) * AWARD_OVERSHOOT
+        : AWARD_OVERSHOOT - ((AWARD_OVERSHOOT - 1) * (pop - AWARD_GROW_PART)) / (1 - AWARD_GROW_PART);
+    drawStar(centerX, centerY, AWARD_SIZE * scale);
+    return;
+  }
+  t -= AWARD_POP_TIME + AWARD_HOLD_TIME;
+  if (t < 0) {
+    drawStar(centerX, centerY, AWARD_SIZE);
+    return;
+  }
+  // Slow away from the middle, fast into the score.
+  const flown = Math.min(1, t / AWARD_FLY_TIME);
+  const eased = flown * flown;
+  drawStar(
+    centerX + (targetX - centerX) * eased,
+    centerY + (targetY - centerY) * eased,
+    AWARD_SIZE + (STAR_SIZE - AWARD_SIZE) * eased,
+  );
+}
+
 const darkened = (color) =>
   Color.new(
     Math.round(Color.getR(color) / BACKGROUND_DARKEN),
@@ -63,16 +132,24 @@ const darkened = (color) =>
   );
 /** One darkened colour per player colour, made once instead of every frame. */
 const backgrounds = new Map();
-/** Screen width in pixels, read the first time the HUD is drawn. */
+/** Screen size in pixels, read the first time the HUD is drawn. */
 let screenWidth = 0;
+let screenHeight = 0;
 
 /**
  * @param {import("./player.js").Player[]} players
  * @param {number[]} wins rounds won per player
+ * @param {{winner: number, time: number, landed: boolean} | null} [award] the star for the round just won
  */
-export function renderHud(players, wins) {
-  if (screenWidth === 0) screenWidth = Screen.getMode().width;
+export function renderHud(players, wins, award = null) {
+  if (screenWidth === 0) {
+    const mode = Screen.getMode();
+    screenWidth = mode.width;
+    screenHeight = mode.height;
+  }
   const width = screenWidth;
+  let awardX = 0;
+  let awardY = 0;
   for (let i = 0; i < players.length; i++) {
     const player = players[i];
     // Player 1 on the left, the next on the right; each panel grows towards the middle.
@@ -93,8 +170,19 @@ export function renderHud(players, wins) {
     const rowX = fromRight ? contentX - rowWidth : contentX;
     const rowY = top + HEALTH_BAR_HEIGHT + WINS_GAP * 2;
     winsLabel.render(rowX, rowY + (STAR_SIZE - labelSize.height) / 2);
-    star.draw(rowX + labelSize.width + WINS_GAP, rowY);
+    const starX = rowX + labelSize.width + WINS_GAP;
+    if (award && award.winner === i) {
+      awardX = starX + STAR_SIZE / 2;
+      awardY = rowY + STAR_SIZE / 2;
+      if (award.landed) {
+        const settled = Math.min(1, (award.time - AWARD_FLIGHT_TIME) / AWARD_LANDING_TIME);
+        drawStar(awardX, awardY, STAR_SIZE * (LANDING_SCALE - (LANDING_SCALE - 1) * settled));
+        continue;
+      }
+    }
+    star.draw(starX, rowY);
   }
+  if (award && !award.landed) renderAwardFlight(award.time, awardX, awardY);
 }
 
 /** The controls bar along the bottom of the screen. */

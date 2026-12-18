@@ -117,6 +117,13 @@ const AIM_ARROW_LENGTH = 0.3;
 const AIM_ARROW_WIDTH = 0.3;
 /** Seconds a hit player is drawn as a solid white silhouette. */
 const HIT_FLASH_TIME = 0.12;
+// A knocked-out character melts into the ground, then fades away.
+const MELT_TIME = 0.5;
+const MELT_FADE_TIME = 0.3;
+/** Height left at the end of the melt, as a fraction of the sprite's. */
+const MELT_HEIGHT = 0.15;
+/** How much wider than the sprite the melted puddle gets, as a fraction. */
+const MELT_SPREAD = 0.5;
 const FLASH_COLOR = Color.new(255, 255, 255, 128);
 /** Seconds each afterimage of a dash stays on screen while it fades. */
 const DASH_TRAIL_LIFE = 0.2;
@@ -269,6 +276,8 @@ export class Player {
     this.animationTime = 0;
     this.running = false;
     this.sliding = false;
+    /** Seconds since being knocked out, for the melt. */
+    this.knockedOutTime = 0;
   }
 
   get alive() {
@@ -286,6 +295,10 @@ export class Player {
    * @returns {Snowball | null} a snowball thrown this frame
    */
   update(dt, controller, level) {
+    if (!this.alive) {
+      this.updateKnockedOut(dt, level);
+      return null;
+    }
     const pad = controller.pad;
     const wasDodging = this.dodgeTime > 0;
     this.dodgeTime = countDown(this.dodgeTime, dt);
@@ -380,6 +393,26 @@ export class Player {
       return this.throwSnowball(aim);
     }
     return null;
+  }
+
+  /**
+   * Knocked out: input is ignored, and the body slides to a stop and falls to the ground.
+   * @param {number} dt seconds
+   * @param {import("./level.js").Level} level
+   */
+  updateKnockedOut(dt, level) {
+    this.knockedOutTime += dt;
+    this.flashTime = countDown(this.flashTime, dt);
+    this.dodgeTime = 0;
+    this.dashTrail.length = 0;
+    this.aim = null;
+    this.reloadTime = 0;
+    this.running = false;
+    this.sliding = false;
+    this.vx = approach(this.vx, 0, horizontalRate(this, 0) * dt);
+    this.vy = Math.min(this.vy + FALL_GRAVITY * dt, MAX_FALL_SPEED);
+    this.moveX(this.vx * dt, level);
+    this.moveY(this.vy * dt, level);
   }
 
   updateJump(dt, pad) {
@@ -630,6 +663,10 @@ export class Player {
 
   /** @param {import("./camera.js").Camera2D} camera */
   render(camera) {
+    if (!this.alive) {
+      this.renderKnockedOut(camera);
+      return;
+    }
     const flashing = this.flashTime > 0;
     let top = this.y;
     if (this.character) {
@@ -651,6 +688,42 @@ export class Player {
     if (this.reloadTime > 0) this.renderReload(camera, statusTop);
     if (this.dodgeCooldown > 0) this.renderDashCooldown(camera);
     if (this.aim) this.renderAim(camera);
+  }
+
+  /**
+   * The melt: squashed flat onto the ground over MELT_TIME, then faded out.
+   * @param {import("./camera.js").Camera2D} camera
+   */
+  renderKnockedOut(camera) {
+    const time = this.knockedOutTime;
+    if (time >= MELT_TIME + MELT_FADE_TIME) return;
+    const melted = Math.min(1, time / MELT_TIME);
+    const squash = melted * melted;
+    const alpha = Math.round(128 * Math.min(1, (MELT_TIME + MELT_FADE_TIME - time) / MELT_FADE_TIME));
+    const flashing = this.flashTime > 0;
+    const animation = this.character?.idle;
+    const fullW = animation ? animation.w / SPRITE_PIXELS_PER_CELL : this.w;
+    const fullH = animation ? animation.h / SPRITE_PIXELS_PER_CELL : this.h;
+    const w = fullW * (1 + MELT_SPREAD * squash);
+    const h = fullH * (1 - (1 - MELT_HEIGHT) * squash);
+    const r = camera.toScreenRect(this.x + this.w / 2 - w / 2, this.y + this.h - h, w, h);
+    if (r.h < 1) return;
+    if (!animation) {
+      const color = flashing ? FLASH_COLOR : this.color;
+      Draw.rect(r.x, r.y, r.w, r.h, Color.new(Color.getR(color), Color.getG(color), Color.getB(color), alpha));
+      return;
+    }
+    const mirrored = SPRITES_FACE_RIGHT ? this.facing < 0 : this.facing > 0;
+    drawFrame(
+      flashing ? this.character.flash.idle : animation,
+      0,
+      r.x,
+      r.y,
+      r.w,
+      r.h,
+      mirrored,
+      alpha < 128 ? Color.new(128, 128, 128, alpha) : undefined,
+    );
   }
 
   /** @param {import("./camera.js").Camera2D} camera */
