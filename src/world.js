@@ -2,7 +2,7 @@ import { Camera2D } from "./camera.js";
 import { Level, findSprite } from "./level.js";
 import { Player } from "./player.js";
 import { Splash, Splat } from "./snowball.js";
-import { renderHud } from "./hud.js";
+import { renderControls, renderHud } from "./hud.js";
 import { CHARACTERS } from "./characterselect.js";
 import { Telemetry } from "./telemetry.js";
 import { Pickup, RESPAWN_KINDS } from "./pickups.js";
@@ -379,6 +379,7 @@ export class World {
     }
     // Last, so it stays on top of the level and the players.
     renderHud(players, this.roundWins);
+    renderControls();
   }
 
   /** A respawning ornament comes back as a random other kind, so a spot isn't always the same. */

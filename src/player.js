@@ -324,7 +324,7 @@ export class Player {
       this.facing = this.aim.x > 0 ? 1 : -1;
     else if (moveX !== 0) this.facing = moveX > 0 ? 1 : -1;
 
-    if (!reloading && pad.justPressed(Pads.L2) && this.dodgeCooldown === 0) {
+    if (!reloading && pad.justPressed(Pads.CIRCLE) && this.dodgeCooldown === 0) {
       this.dodgeDirection = controller.getMoveDirection() ?? {
         x: this.facing,
         y: 0,
@@ -372,7 +372,7 @@ export class Player {
       this.reloadTime = 0;
     }
 
-    if (pad.justPressed(Pads.R2)) {
+    if (pad.justPressed(Pads.R1)) {
       const aim = this.aim ?? {
         x: this.facing * Math.cos(DEFAULT_THROW_ANGLE),
         y: -Math.sin(DEFAULT_THROW_ANGLE),
