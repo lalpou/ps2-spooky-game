@@ -5,7 +5,7 @@
   "height": 15,
   "spritesheet": "assets/pixel-platformer/spritesheet.json",
   "palette": ["frozenrock_plat_left","frozenrock_plat_right","frozenrock_plat_mid","frozenrock_top","frozenrock_center"],
-  "spawns": {"player1":null,"player2":null},
+  "spawns": {"player1":{"x":0,"y":6},"player2":{"x":15,"y":9}},
   "layers": {
     "back": [
       [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],

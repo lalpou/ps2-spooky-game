@@ -20,6 +20,12 @@ const CROUCH_SPEED = 3.5;
 const GROUND = { accel: 90, decel: 150, turn: 220 };
 /** Less grip in the air, but still enough to steer a jump. */
 const AIR = { accel: 65, decel: 30, turn: 110 };
+/**
+ * Standing on ice (glacier tiles): much less grip than ground. Letting go of
+ * the stick at full speed slides about 2.4 cells instead of 0.16, and turning
+ * around takes a moment.
+ */
+const ICE = { accel: 40, decel: 10, turn: 50 };
 /** Peak of a held ground jump, in cells. */
 const JUMP_HEIGHT = 2.5;
 /** Height an air jump adds from the top of the first one, in cells. */
@@ -115,7 +121,11 @@ const SPRITE_PIXELS_PER_CELL = 16;
 const SPRITES_FACE_RIGHT = false;
 const IDLE_FPS = 6;
 const RUN_FPS = 10;
-/** Below this horizontal speed, in cells per second, the idle animation plays. */
+/**
+ * Below this horizontal speed, in cells per second, the idle animation plays.
+ * Above it the run animation plays only while the player steers; sliding with
+ * no input (on ice) holds a still pose.
+ */
 const RUN_ANIMATION_SPEED = 0.5;
 
 /** Keeps edges that exactly touch a tile from counting as overlapping it. */
@@ -138,11 +148,26 @@ const countDown = (value, dt) => Math.max(0, value - dt);
  * @returns {number} how fast horizontal speed may change this frame, in cells/s²
  */
 function horizontalRate(player, moveX) {
-  const rates = player.grounded ? GROUND : AIR;
+  const rates = !player.grounded ? AIR : player.onIce ? ICE : GROUND;
   if (moveX === 0) return rates.decel;
   if (player.vx !== 0 && Math.sign(moveX) !== Math.sign(player.vx))
     return rates.turn;
   return rates.accel;
+}
+
+/**
+ * On ice only if every solid tile under the feet is ice, so a foot on snow still grips.
+ * @param {import("./level.js").Level} level
+ * @returns {boolean}
+ */
+function standsOnIce(level, left, right, row) {
+  let ice = false;
+  for (let tx = left; tx <= right; tx++) {
+    if (!level.isSolid(tx, row)) continue;
+    if (!level.isIce(tx, row)) return false;
+    ice = true;
+  }
+  return ice;
 }
 
 /**
@@ -184,6 +209,8 @@ export class Player {
     /** Dashes go the way the left stick points, which can be away from where they face. */
     this.dodgeDirection = { x: 1, y: 0 };
     this.grounded = false;
+    /** Standing only on ice tiles, which have less grip. */
+    this.onIce = false;
     this.crouching = false;
     this.jumping = false;
     this.coyoteTime = 0;
@@ -205,6 +232,7 @@ export class Player {
     /** Seconds since the current animation started. */
     this.animationTime = 0;
     this.running = false;
+    this.sliding = false;
   }
 
   get alive() {
@@ -285,9 +313,14 @@ export class Player {
     }
     if (this.fellOut(level)) this.health = 0;
 
-    const running = this.grounded && Math.abs(this.vx) > RUN_ANIMATION_SPEED;
+    const moving = this.grounded && Math.abs(this.vx) > RUN_ANIMATION_SPEED;
+    const running = moving && moveX !== 0;
     if (running !== this.running) this.animationTime = 0;
     this.running = running;
+    /** Gliding along the ground with no input, e.g. after letting go on ice. A dash animates on its own. */
+    this.sliding = moving && moveX === 0 && this.dodgeTime === 0;
+    // Held still while sliding, so the idle animation starts from its first frame afterwards.
+    if (this.sliding) this.animationTime = 0;
 
     // Letting go of Square before the time is up loses the progress.
     this.reloadTime = reloading ? this.reloadTime + dt : 0;
@@ -435,6 +468,7 @@ export class Player {
   /** Moves vertically, landing on or bumping into the first solid row. */
   moveY(dy, level) {
     this.grounded = false;
+    this.onIce = false;
     if (dy === 0) return;
     this.y += dy;
     const left = Math.floor(this.x + EPSILON);
@@ -449,6 +483,7 @@ export class Player {
       if (dy > 0) {
         this.y = edge - this.h;
         this.grounded = true;
+        this.onIce = standsOnIce(level, left, right, edge);
       } else {
         this.y = edge + 1;
       }
@@ -534,7 +569,9 @@ export class Player {
       this.running || dashing ? this.character.run : this.character.idle;
     let fps = this.running ? RUN_FPS : IDLE_FPS;
     if (dashing) fps = RUN_FPS * DASH_ANIMATION_SPEEDUP;
-    const frame = Math.floor(this.animationTime * fps) % animation.frames;
+    // A slide with no input (on ice) is held on the first idle frame, so nothing animates.
+    const frame =
+      this.sliding && !dashing ? 0 : Math.floor(this.animationTime * fps) % animation.frames;
     let w = animation.w / SPRITE_PIXELS_PER_CELL;
     let h =
       (animation.h / SPRITE_PIXELS_PER_CELL) *

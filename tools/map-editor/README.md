@@ -66,6 +66,6 @@ Maps are saved as `assets/maps/<name>.json`:
 - Rows run top to bottom, and cell `(x, y)` covers pixels `x * tileSize` to `(x + 1) * tileSize`.
 - Palette entries are frame names in `spritesheet.json`. Each frame there has its position on `spritesheet.png` (`x`, `y`, `w`, `h`) and a `category` (`terrain`, `platforms`, `hazards` and so on).
 - `spawns` holds cell positions, or `null` when a start isn't placed. The game starts each player at the top-left of their cell, and unplaced starts default to the bottom-left of the level.
-- In the game (`src/level.js`), every main-layer tile is solid and the back layer has no collision.
+- In the game (`src/level.js`), every main-layer tile is solid and the back layer has no collision. Main-layer `glacier_*` tiles (glacier terrain and platforms) are also slippery ice.
 
 In the game, a map can be loaded with `JSON.parse(std.loadFile("assets/maps/level1.json"))`.

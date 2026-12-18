@@ -26,10 +26,13 @@ const MAX_DT = 1 / 30;
 const DUMMY_COUNT = 5;
 /** Cells kept free of dummies on either side of a spawn point. */
 const DUMMY_SPAWN_CLEARANCE = 4;
-// Outlines the hitboxes of players and snowballs with lines, drawn separately
-// from the filled boxes so a size mismatch between the two shows up.
-const SHOW_HITBOXES = false;
+// Outlines the hitboxes of players, dummies and snowballs with lines, drawn
+// separately from the filled boxes so a size mismatch between the two shows up,
+// and the outline of the level's solid tiles, with ice in its own colour.
+const SHOW_HITBOXES = true;
 const HITBOX_COLOR = Color.new(0, 255, 0, 128);
+const LEVEL_HITBOX_COLOR = Color.new(255, 60, 60, 128);
+const ICE_HITBOX_COLOR = Color.new(0, 255, 255, 128);
 
 /** Round-win dots in the top-left corner, in screen pixels. */
 const SCORE_DOT = { margin: 14, radius: 5, gap: 16, rowGap: 16 };
@@ -228,6 +231,7 @@ export class World {
     for (const splat of this.splats) splat.render(this.camera);
     if (!this.practice) this.renderRoundWins();
     if (SHOW_HITBOXES) {
+      this.level.renderHitboxes(this.camera, LEVEL_HITBOX_COLOR, ICE_HITBOX_COLOR);
       for (const box of [...this.players, ...this.dummies, ...this.snowballs]) {
         outlineHitbox(this.camera, box);
       }
