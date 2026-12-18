@@ -29,6 +29,13 @@ How to use it:
 
 `tools/map-editor/` is a desktop tool (Node + browser) for drawing platformer maps. It never runs on the PS2 and `copy-game.sh` does not copy it, so browser and Node APIs are fine there. The PS2 rules above don't apply to it. It saves maps to `assets/maps/<name>.json`, which the game loads. The format is in `tools/map-editor/README.md`.
 
+## Getting the game onto a PS2
+
+- USB stick: `./copy-game.sh /Volumes/PS2USB` copies the runtime files into `spooky_time/` on the stick.
+- ISO: `./build-iso.sh` writes `build/spooky_time.iso` (git-ignored). It runs offline; the image is written by `tools/make-iso.py` (Python standard library only), because `hdiutil` leaves out the `;1` file version suffix and the PS2 BIOS then cannot find the boot file. Names on the disc are upper case, at most 31 characters, and limited to `A-Z 0-9 _ . -`; the script refuses to build otherwise. `SYSTEM.CNF` in the repo root is the disc's boot file and points at `SPKY_000.01`, which is `spooky_time.elf` under a disc-style name; the script does the rename.
+- A new top-level file or folder the game needs at runtime must be added to the `include` list in both scripts.
+- A disc is read-only, so anything the game writes next to itself (`scores.json`) is not saved when running from ISO.
+
 ## Docs maintenance
 
 - `docs/athena/` was generated from the upstream README and `docs/` on 2026-10-30. Content is verbatim, split per module.
