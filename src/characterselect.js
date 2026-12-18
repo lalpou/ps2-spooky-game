@@ -59,7 +59,7 @@ const TEXT_COLOR = Color.new(255, 255, 255, 128);
  * Debugging the hardware freeze: the screen starts empty and adds one part every
  * STAGE_FRAMES frames, so debug.log shows which part's drawing hangs the console.
  */
-const STAGED_DRAWING = true;
+const STAGED_DRAWING = false;
 const STAGE_FRAMES = 60;
 const STAGES = ["nothing", "title", "hint", "names and tags", "sprites"];
 const HINT_COLOR = Color.new(140, 140, 140, 128);

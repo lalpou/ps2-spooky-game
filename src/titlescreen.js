@@ -88,13 +88,18 @@ export class TitleScreen {
   }
 
   render() {
-    this.renderSky();
-    this.renderFlakes();
-    this.renderGround();
+    this.renderBackground();
     this.renderCharacters();
     this.renderToss();
     this.renderTitle();
     hint.render((this.width - hint.size.width) / 2, this.height - hint.size.height - 12);
+  }
+
+  /** Sky, snowfall and ground, without the title, characters or hint. */
+  renderBackground() {
+    this.renderSky();
+    this.renderFlakes();
+    this.renderGround();
   }
 
   renderSky() {

@@ -442,6 +442,11 @@ function main_loop() {
         gamestate.setState(0);
       }
       trace(`character select: update returned ${result}`);
+      // Testing a theory: on real hardware Screen.flip hung from the second frame of
+      // this screen even when it drew nothing, while the busy title screen never did.
+      titleScreen.update(dt);
+      trace("character select: background");
+      titleScreen.renderBackground();
       characterSelect.render();
       break;
     }
