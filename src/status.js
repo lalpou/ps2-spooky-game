@@ -2,8 +2,9 @@
 const heart = new Image("assets/pixel-platformer/collectibles/heart.png");
 const HEART_SIZE = 0.35;
 const HEART_SPACING = 0.05;
-const FULL_HEART = Color.new(255, 255, 255, 128);
-const LOST_HEART = Color.new(45, 45, 65, 128);
+// Image tints multiply with 128 as 1.0: full hearts are drawn as they are, lost ones darkened.
+const FULL_HEART = Color.new(128, 128, 128, 128);
+const LOST_HEART = Color.new(25, 25, 35, 128);
 
 const AMMO_SIZE = 0.16;
 const AMMO_SPACING = 0.08;

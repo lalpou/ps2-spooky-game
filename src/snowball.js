@@ -9,6 +9,27 @@ const COLOR = Color.new(240, 240, 255, 128);
 // Splat: a ring that grows from the snowball's size where it hit something.
 const SPLAT_TIME = 0.2;
 const SPLAT_RADIUS = 0.6;
+// Splash: a burst of snow flecks where a snowball hits a player or dummy.
+const SPLASH = {
+  count: 20,
+  minSpeed: 4,
+  maxSpeed: 10,
+  /** Extra upward kick, so the snow sprays up before it falls. */
+  lift: 4,
+  /** Share of the snowball's own speed the flecks carry on with. */
+  carry: 0.15,
+  gravity: 30,
+  minLife: 0.35,
+  maxLife: 0.6,
+  minSize: 0.18,
+  maxSize: 0.32,
+};
+// Two blue tones next to the white keep the burst visible against snow and the pale sky.
+const SPLASH_COLORS = [
+  Color.new(255, 255, 255, 128),
+  Color.new(170, 205, 255, 128),
+  Color.new(110, 160, 230, 128),
+];
 
 /** Flies in an arc until it hits a tile or a player. */
 export class Snowball {
@@ -28,6 +49,8 @@ export class Snowball {
     this.owner = owner;
     /** Snowballs start inside their thrower, so they only count as a hit on them after leaving. */
     this.leftOwner = false;
+    /** What it hit, so the world can splash it; stays null when it hits a tile. */
+    this.hitTarget = null;
     this.alive = true;
   }
 
@@ -50,7 +73,10 @@ export class Snowball {
       if (target === this.owner && !this.leftOwner) continue;
       if (!overlaps(this, target)) continue;
       // An invulnerable target is passed through rather than absorbing the snowball.
-      if (target.hit()) this.alive = false;
+      if (target.hit()) {
+        this.alive = false;
+        this.hitTarget = target;
+      }
       return;
     }
   }
@@ -66,6 +92,56 @@ const overlaps = (a, b) =>
   a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 
 /** A short ring where a snowball hit a player or a tile. */
+const between = (min, max) => min + Math.random() * (max - min);
+
+/** Snow flecks bursting off a hit target, flying up and out before falling away. */
+export class Splash {
+  /** @param {Snowball} snowball the snowball that hit */
+  constructor(snowball) {
+    const x = snowball.x + snowball.w / 2;
+    const y = snowball.y + snowball.h / 2;
+    this.flecks = Array.from({ length: SPLASH.count }, (_, i) => {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = between(SPLASH.minSpeed, SPLASH.maxSpeed);
+      const life = between(SPLASH.minLife, SPLASH.maxLife);
+      return {
+        x,
+        y,
+        vx: Math.cos(angle) * speed + snowball.vx * SPLASH.carry,
+        vy: Math.sin(angle) * speed - SPLASH.lift + snowball.vy * SPLASH.carry,
+        size: between(SPLASH.minSize, SPLASH.maxSize),
+        age: 0,
+        life,
+        color: SPLASH_COLORS[i % SPLASH_COLORS.length],
+      };
+    });
+  }
+
+  get alive() {
+    return this.flecks.length > 0;
+  }
+
+  update(dt) {
+    for (const fleck of this.flecks) {
+      fleck.age += dt;
+      fleck.vy += SPLASH.gravity * dt;
+      fleck.x += fleck.vx * dt;
+      fleck.y += fleck.vy * dt;
+    }
+    this.flecks = this.flecks.filter((fleck) => fleck.age < fleck.life);
+  }
+
+  /** @param {import("./camera.js").Camera2D} camera */
+  render(camera) {
+    for (const fleck of this.flecks) {
+      // Full size for the first half of its life, then shrinking away.
+      const size = fleck.size * Math.min(1, 2 * (1 - fleck.age / fleck.life));
+      const r = camera.toScreenRect(fleck.x - size / 2, fleck.y - size / 2, size, size);
+      Draw.rect(r.x, r.y, Math.max(1, r.w), Math.max(1, r.h), fleck.color);
+    }
+  }
+}
+
 export class Splat {
   /** @param {Snowball} snowball */
   constructor(snowball) {

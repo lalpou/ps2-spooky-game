@@ -2,13 +2,16 @@ import { drawStatus } from "./status.js";
 
 // The level's scenery uses the snowman tile, so dummies are polar bears to stand out.
 const sprite = new Image("assets/pixel-platformer/ice/polar_bear.png");
+/** White silhouette of the sprite, made by tools/make-flash-sprites.py. */
+const flashSprite = new Image("assets/pixel-platformer/ice/flash/polar_bear.png");
+/** Seconds a hit dummy is drawn as a solid white silhouette. */
+const HIT_FLASH_TIME = 0.12;
 const SPRITE_SIZE = 1;
 const WIDTH = 0.75;
 const HEIGHT = 1;
 const MAX_HEALTH = 3;
 /** Seconds a dummy can't be hit again after a hit, so one snowball counts once. */
 const HIT_INVULNERABLE_TIME = 0.3;
-const BLINK_RATE = 10;
 /** Cells on each side of a dummy kept clear on its row, so props on the ground don't shield it. */
 const SIDE_CLEARANCE = 2;
 
@@ -46,13 +49,12 @@ export class Dummy {
   /** @param {import("./camera.js").Camera2D} camera */
   render(camera) {
     const top = this.y + this.h - SPRITE_SIZE;
-    const blinkedOut = Math.floor(this.invulnerableTime * BLINK_RATE * 2) % 2 === 1;
-    if (!blinkedOut) {
-      const r = camera.toScreenRect(this.x + this.w / 2 - SPRITE_SIZE / 2, top, SPRITE_SIZE, SPRITE_SIZE);
-      sprite.width = r.w;
-      sprite.height = r.h;
-      sprite.draw(r.x, r.y);
-    }
+    const flashing = this.invulnerableTime > HIT_INVULNERABLE_TIME - HIT_FLASH_TIME;
+    const image = flashing ? flashSprite : sprite;
+    const r = camera.toScreenRect(this.x + this.w / 2 - SPRITE_SIZE / 2, top, SPRITE_SIZE, SPRITE_SIZE);
+    image.width = r.w;
+    image.height = r.h;
+    image.draw(r.x, r.y);
     drawStatus(camera, this.x + this.w / 2, top, { health: this.health, maxHealth: MAX_HEALTH });
   }
 }

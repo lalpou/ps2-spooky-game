@@ -8,24 +8,39 @@ const IDLE_FPS = 6;
 /**
  * @typedef {{image: Image, frames: number, w: number, h: number}} Animation
  * a sprite sheet of `frames` frames of w x h px laid out horizontally
- * @typedef {{name: string, idle: Animation, run: Animation}} Character
+ * @typedef {object} Character
+ * @property {string} name
+ * @property {Animation} idle
+ * @property {Animation} run
+ * @property {{idle: Animation, run: Animation}} flash white silhouettes of idle and run, for hits
+ * @property {{r: number, g: number, b: number}} dashTint dash afterimage tint, 128 per channel is unchanged
  */
 
 const sheet = (path, frames, w, h) => ({ image: new Image(path), frames, w, h });
+/** The same sheet's white silhouette, made by tools/make-flash-sprites.py. */
+const flashSheet = (path, frames, w, h) => sheet(path.replace(/[^/]*$/, "flash/$&"), frames, w, h);
 
 /** @type {Character[]} */
 export const CHARACTERS = [
   {
     name: "PENGUIN",
-    dashTint: { r: 110, g: 190, b: 255 },
+    dashTint: { r: 150, g: 220, b: 255 },
     idle: sheet("assets/snowpack/Players/Penguin/PenguinIdleAnim.png", 4, 16, 16),
     run: sheet("assets/snowpack/Players/Penguin/PenguinRunAnim.png", 4, 16, 18),
+    flash: {
+      idle: flashSheet("assets/snowpack/Players/Penguin/PenguinIdleAnim.png", 4, 16, 16),
+      run: flashSheet("assets/snowpack/Players/Penguin/PenguinRunAnim.png", 4, 16, 18),
+    },
   },
   {
     name: "SNOWMAN",
-    dashTint: { r: 235, g: 245, b: 255 },
+    dashTint: { r: 120, g: 128, b: 140 },
     idle: sheet("assets/snowpack/Players/SnowMan/SnowManIdle.png", 4, 16, 16),
     run: sheet("assets/snowpack/Players/SnowMan/SnowManRun.png", 4, 16, 18),
+    flash: {
+      idle: flashSheet("assets/snowpack/Players/SnowMan/SnowManIdle.png", 4, 16, 16),
+      run: flashSheet("assets/snowpack/Players/SnowMan/SnowManRun.png", 4, 16, 18),
+    },
   },
 ];
 

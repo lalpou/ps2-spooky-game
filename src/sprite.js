@@ -1,4 +1,8 @@
-const WHITE = Color.new(255, 255, 255, 128);
+/**
+ * Image tints multiply the texture on the PS2 with 128 as 1.0, so this leaves a
+ * sprite unchanged; 255 would draw it about twice as bright.
+ */
+export const NEUTRAL_TINT = Color.new(128, 128, 128, 128);
 
 /**
  * Draws one frame of a horizontal sprite sheet.
@@ -9,9 +13,10 @@ const WHITE = Color.new(255, 255, 255, 128);
  * @param {number} width drawn size in pixels
  * @param {number} height drawn size in pixels
  * @param {boolean} [mirrored] flipped horizontally
- * @param {number} [tint] multiplies the sprite's colors; its alpha fades it (128 is opaque)
+ * @param {number} [tint] multiplies the sprite's colors, 128 per channel leaving them as they
+ *   are; its alpha fades it (128 is opaque)
  */
-export function drawFrame(animation, frame, x, y, width, height, mirrored = false, tint = WHITE) {
+export function drawFrame(animation, frame, x, y, width, height, mirrored = false, tint = NEUTRAL_TINT) {
   const { image, w, h } = animation;
   const left = frame * w;
   // Athena passes these straight to the GS as texture coordinates, so swapping them mirrors the sprite.
@@ -23,5 +28,5 @@ export function drawFrame(animation, frame, x, y, width, height, mirrored = fals
   image.height = height;
   image.color = tint;
   image.draw(x, y);
-  if (tint !== WHITE) image.color = WHITE;
+  if (tint !== NEUTRAL_TINT) image.color = NEUTRAL_TINT;
 }

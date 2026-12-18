@@ -98,7 +98,9 @@ const AIM_ARROW_TIP = 1.6;
 const AIM_ARROW_LENGTH = 0.3;
 const AIM_ARROW_WIDTH = 0.3;
 /** How fast the box blinks while invulnerable, in blinks per second. */
-const BLINK_RATE = 10;
+/** Seconds a hit player is drawn as a solid white silhouette. */
+const HIT_FLASH_TIME = 0.12;
+const FLASH_COLOR = Color.new(255, 255, 255, 128);
 /** Seconds each afterimage of a dash stays on screen while it fades. */
 const DASH_TRAIL_LIFE = 0.2;
 /** Alpha of a fresh afterimage; 128 is opaque. */
@@ -180,6 +182,7 @@ const AIM_TURN_THRESHOLD = 0.2;
 /**
  * @typedef {object} SpritePose
  * @property {import("./characterselect.js").Animation} animation
+ * @property {"idle" | "run"} kind which of the character's sheets the frame is from
  * @property {number} frame
  * @property {boolean} mirrored
  * @property {number} left in cells
@@ -219,8 +222,8 @@ export class Player {
     this.dodgeTime = 0;
     this.dodgeCooldown = 0;
     this.invulnerableTime = 0;
-    /** Seconds left of blinking after being hit; dashing is invulnerable too but doesn't blink. */
-    this.hurtTime = 0;
+    /** Seconds left of the white flash after being hit. */
+    this.flashTime = 0;
     /** @type {{pose: SpritePose, age: number}[]} afterimages left behind by a dash, oldest first */
     this.dashTrail = [];
     this.health = MAX_HEALTH;
@@ -256,7 +259,7 @@ export class Player {
     if (wasDodging && this.dodgeTime === 0) this.vy *= DODGE_END_VERTICAL_KEEP;
     this.dodgeCooldown = countDown(this.dodgeCooldown, dt);
     this.invulnerableTime = countDown(this.invulnerableTime, dt);
-    this.hurtTime = countDown(this.hurtTime, dt);
+    this.flashTime = countDown(this.flashTime, dt);
     for (const ghost of this.dashTrail) ghost.age += dt;
     this.dashTrail = this.dashTrail.filter(
       (ghost) => ghost.age < DASH_TRAIL_LIFE,
@@ -417,7 +420,7 @@ export class Player {
     if (this.invulnerable || !this.alive) return false;
     this.health--;
     this.invulnerableTime = HIT_INVULNERABLE_TIME;
-    this.hurtTime = HIT_INVULNERABLE_TIME;
+    this.flashTime = HIT_FLASH_TIME;
     return true;
   }
 
@@ -494,13 +497,13 @@ export class Player {
 
   /** @param {import("./camera.js").Camera2D} camera */
   render(camera) {
-    const blinkedOut = Math.floor(this.hurtTime * BLINK_RATE * 2) % 2 === 1;
+    const flashing = this.flashTime > 0;
     let top = this.y;
     if (this.character) {
-      top = this.renderCharacter(camera, blinkedOut);
-    } else if (!blinkedOut) {
+      top = this.renderCharacter(camera, flashing);
+    } else {
       const r = camera.toScreenRect(this.x, this.y, this.w, this.h);
-      Draw.rect(r.x, r.y, r.w, r.h, this.color);
+      Draw.rect(r.x, r.y, r.w, r.h, flashing ? FLASH_COLOR : this.color);
     }
 
     const statusTop = drawStatus(camera, this.x + this.w / 2, top, {
@@ -555,7 +558,7 @@ export class Player {
    * Draws the character's sprite, centered on the hitbox and standing on its
    * bottom edge. Crouching squashes it to the crouched hitbox height.
    * @param {import("./camera.js").Camera2D} camera
-   * @param {boolean} hidden skip drawing, only work out where the top is
+   * @param {boolean} flashing drawn as a white silhouette, for a fresh hit
    * @returns {number} world y of the sprite's top edge
    */
   /**
@@ -565,8 +568,8 @@ export class Player {
    */
   spritePose() {
     const dashing = this.dodgeTime > 0;
-    const animation =
-      this.running || dashing ? this.character.run : this.character.idle;
+    const kind = this.running || dashing ? "run" : "idle";
+    const animation = this.character[kind];
     let fps = this.running ? RUN_FPS : IDLE_FPS;
     if (dashing) fps = RUN_FPS * DASH_ANIMATION_SPEEDUP;
     // A slide with no input (on ice) is held on the first idle frame, so nothing animates.
@@ -580,6 +583,7 @@ export class Player {
     if (!dashing) {
       return {
         animation,
+        kind,
         frame,
         mirrored,
         w,
@@ -596,6 +600,7 @@ export class Player {
     const centerY = this.y + this.h / 2;
     return {
       animation,
+      kind,
       frame,
       mirrored,
       w,
@@ -609,11 +614,12 @@ export class Player {
    * @param {import("./camera.js").Camera2D} camera
    * @param {SpritePose} pose
    * @param {number} [tint]
+   * @param {boolean} [flash] drawn as a white silhouette instead
    */
-  drawPose(camera, pose, tint) {
+  drawPose(camera, pose, tint, flash = false) {
     const r = camera.toScreenRect(pose.left, pose.top, pose.w, pose.h);
     drawFrame(
-      pose.animation,
+      flash ? this.character.flash[pose.kind] : pose.animation,
       pose.frame,
       r.x,
       r.y,
@@ -635,10 +641,10 @@ export class Player {
     }
   }
 
-  renderCharacter(camera, hidden) {
+  renderCharacter(camera, flashing) {
     const pose = this.spritePose();
     this.renderDashTrail(camera);
-    if (!hidden) this.drawPose(camera, pose);
+    this.drawPose(camera, pose, undefined, flashing);
     return Math.min(pose.top, this.y + this.h - pose.h);
   }
 

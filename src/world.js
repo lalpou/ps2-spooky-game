@@ -1,7 +1,7 @@
 import { Camera2D } from "./camera.js";
 import { Level } from "./level.js";
 import { Player } from "./player.js";
-import { Splat } from "./snowball.js";
+import { Splash, Splat } from "./snowball.js";
 import { placeDummies } from "./dummy.js";
 
 const MAP_PATHS = [
@@ -176,7 +176,10 @@ export class World {
     const targets = [...this.players, ...this.dummies];
     for (const snowball of this.snowballs) {
       snowball.update(step, this.level, targets);
-      if (!snowball.alive) this.splats.push(new Splat(snowball));
+      if (!snowball.alive) {
+        this.splats.push(new Splat(snowball));
+        if (snowball.hitTarget) this.splats.push(new Splash(snowball));
+      }
     }
     for (const dummy of this.dummies) {
       if (!dummy.alive) this.splats.push(new Splat(dummy));
