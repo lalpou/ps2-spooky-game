@@ -19,7 +19,7 @@ const DUMMY_COUNT = 5;
 const DUMMY_SPAWN_CLEARANCE = 4;
 // Outlines the hitboxes of players and snowballs with lines, drawn separately
 // from the filled boxes so a size mismatch between the two shows up.
-const SHOW_HITBOXES = true;
+const SHOW_HITBOXES = false;
 const HITBOX_COLOR = Color.new(0, 255, 0, 128);
 
 /**
@@ -105,10 +105,13 @@ export class World {
   /**
    * @returns {number | null} null while the round is on. Otherwise the index of
    * the last player standing, or -1 if nobody is. In practice player 1 wins once
-   * every dummy is down.
+   * every dummy is down, and loses (-1) by knocking themselves out.
    */
   getWinner() {
-    if (this.practice) return this.dummies.length === 0 ? 0 : null;
+    if (this.practice) {
+      if (!this.players[0].alive) return -1;
+      return this.dummies.length === 0 ? 0 : null;
+    }
     const alive = this.players.filter((player) => player.alive);
     if (alive.length > 1) return null;
     return alive.length === 1 ? this.players.indexOf(alive[0]) : -1;

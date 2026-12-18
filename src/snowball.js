@@ -16,7 +16,7 @@ export class Snowball {
    * @param {number} x center it is thrown from, in cells
    * @param {number} y center it is thrown from, in cells
    * @param {{x: number, y: number}} aim unit vector of the throw
-   * @param {import("./player.js").Player} owner never hit by its own snowball
+   * @param {import("./player.js").Player} owner can be hit by it too, once it has left them
    */
   constructor(x, y, aim, owner) {
     this.x = x - SIZE / 2;
@@ -26,6 +26,8 @@ export class Snowball {
     this.vx = aim.x * SPEED;
     this.vy = aim.y * SPEED;
     this.owner = owner;
+    /** Snowballs start inside their thrower, so they only count as a hit on them after leaving. */
+    this.leftOwner = false;
     this.alive = true;
   }
 
@@ -43,8 +45,10 @@ export class Snowball {
       this.alive = false;
       return;
     }
+    if (!this.leftOwner && !overlaps(this, this.owner)) this.leftOwner = true;
     for (const target of targets) {
-      if (target === this.owner || !overlaps(this, target)) continue;
+      if (target === this.owner && !this.leftOwner) continue;
+      if (!overlaps(this, target)) continue;
       // An invulnerable target is passed through rather than absorbing the snowball.
       if (target.hit()) this.alive = false;
       return;

@@ -139,7 +139,7 @@ function buildScoreboard() {
 const GAME_BACKGROUND = Color.new(20, 20, 35, 128);
 
 // Shows each pad's raw state during play, to debug controller setups.
-const SHOW_INPUT_READOUT = true;
+const SHOW_INPUT_READOUT = false;
 const inputLabels = controllers.map(
   (_, i) => new Label("", { color: Color.new(255, 255, 255, 128) }),
 );
@@ -197,7 +197,7 @@ function main_loop() {
       if (gameStateChanged) {
         const winner = world.getWinner();
         let title = winner >= 0 ? `PLAYER ${winner + 1} WINS` : "DRAW";
-        if (world.practice) title = "ALL DUMMIES DOWN!";
+        if (world.practice) title = winner === 0 ? "ALL DUMMIES DOWN!" : "KNOCKED OUT!";
         endScreen = buildEndScreen(title);
       }
       endScreen.menu.update(controllerOne.pad);
