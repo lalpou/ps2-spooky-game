@@ -9,6 +9,11 @@ export const STATUS_TIME = 5;
 const RESPAWN_TIME = 15;
 /** Pickups that respawn; the rest (the heart) stay gone until the next round. */
 const RESPAWNS = /^xmas\/ornament_/;
+/**
+ * A respawning ornament comes back as one of these, never the kind just taken, so a
+ * spot doesn't always give the same effect.
+ */
+export const RESPAWN_KINDS = ["xmas/ornament_gold", "xmas/ornament_purple", "xmas/ornament_red"];
 
 /**
  * What each pickup does, by its sprite name in the map. Blue and green ornaments
@@ -53,6 +58,9 @@ export const EFFECT_TINTS = {
  */
 const REACH = 0.2;
 
+/** Cells per second a pickup dropped from the sky falls: slowly. */
+const FALL_SPEED = 2;
+
 /** Pickups bob this many screen pixels up and down, so they read as something to grab... */
 const BOB_PIXELS = 5;
 /** ...slowly: one full wave every 2 seconds. */
@@ -64,8 +72,11 @@ export class Pickup {
   /**
    * @param {{name: string, sprite: object, x: number, y: number, w: number, h: number}} spawn
    *   where the level drew it, in cells
+   * @param {{landY?: number}} [options] dropped from the sky: falls until its y reaches
+   *   landY, and is gone for good once taken
    */
-  constructor(spawn) {
+  constructor(spawn, { landY } = {}) {
+    const dropped = landY !== undefined;
     this.name = spawn.name;
     this.sprite = spawn.sprite;
     this.x = spawn.x;
@@ -78,19 +89,63 @@ export class Pickup {
     this.respawnIn = 0;
     // Neighbouring pickups bob out of step, so a row of them ripples like a wave.
     this.phase = spawn.x * BOB_WAVE;
+    this.dropped = dropped;
+    /** Still falling from the sky. */
+    this.falling = dropped;
+    /** Where a dropped pickup stops, standing on the ground found when it was dropped. */
+    this.landY = landY;
+    /** Taken or fallen out of the map, for good: the world removes it. */
+    this.gone = false;
+  }
+
+  /**
+   * Turns into another kind of pickup in the same spot, e.g. on respawn.
+   * @param {string} name
+   * @param {object} sprite
+   */
+  become(name, sprite) {
+    const centerX = this.x + this.w / 2;
+    const bottom = this.y + this.h;
+    const oldH = this.h;
+    this.name = name;
+    this.sprite = sprite;
+    this.effect = PICKUPS[name] ?? null;
+    this.w = sprite.cw;
+    this.h = sprite.ch;
+    this.x = centerX - this.w / 2;
+    this.y = bottom - this.h;
+    // A falling pickup still lands with its bottom on the same ground.
+    if (this.landY !== undefined) this.landY += oldH - this.h;
   }
 
   /** Taken by a player: hidden until it respawns, or for the rest of the round. */
   take() {
     this.taken = true;
-    this.respawnIn = RESPAWNS.test(this.name) ? RESPAWN_TIME : Infinity;
+    this.gone = this.dropped;
+    this.respawnIn = !this.dropped && RESPAWNS.test(this.name) ? RESPAWN_TIME : Infinity;
   }
 
-  /** @param {number} dt seconds */
-  update(dt) {
+  /**
+   * @param {number} dt seconds
+   * @param {import("./level.js").Level} level
+   */
+  update(dt, level) {
+    if (this.falling) this.fall(dt);
     if (!this.taken) return;
     this.respawnIn -= dt;
     if (this.respawnIn <= 0) this.taken = false;
+  }
+
+  /**
+   * Falls straight down to its landing spot. It starts above the screen, so on a map
+   * with a ceiling it passes through the ceiling on the way in.
+   */
+  fall(dt) {
+    this.y += FALL_SPEED * dt;
+    if (this.y >= this.landY) {
+      this.y = this.landY;
+      this.falling = false;
+    }
   }
 
   /**

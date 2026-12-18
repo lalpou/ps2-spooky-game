@@ -1,11 +1,11 @@
 import { Camera2D } from "./camera.js";
-import { Level } from "./level.js";
+import { Level, findSprite } from "./level.js";
 import { Player } from "./player.js";
 import { Splash, Splat } from "./snowball.js";
 import { renderHud } from "./hud.js";
 import { CHARACTERS } from "./characterselect.js";
 import { Telemetry } from "./telemetry.js";
-import { Pickup } from "./pickups.js";
+import { Pickup, RESPAWN_KINDS } from "./pickups.js";
 import { DamageNumber } from "./damage.js";
 import { log } from "./debuglog.js";
 
@@ -96,6 +96,16 @@ function outlineHitbox(camera, box) {
 const LOG_PICKUPS_NEAR = true;
 const NEAR_DISTANCE = 1.5;
 const NEAR_LOG_INTERVAL = 0.5;
+
+// Pickups dropped from the sky during a round.
+/** Seconds into a round before the first drop... */
+const DROP_START = 15;
+/** ...and between drops after that. */
+const DROP_INTERVAL = 5;
+/** What can drop, picked at random. At most one of each is out at a time. */
+const DROPS = ["xmas/ornament_gold", "xmas/ornament_purple", "xmas/ornament_red", "heart"];
+/** Drops start this many cells above the top of the screen, so they fall into view. */
+const DROP_ABOVE_SCREEN = 0.5;
 
 /** @param {{x: number, y: number, w: number, h: number}} b @returns {string} a hitbox for the log */
 const box = (b) => `x ${b.x.toFixed(3)} y ${b.y.toFixed(3)} w ${b.w.toFixed(3)} h ${b.h.toFixed(3)}`;
@@ -215,6 +225,12 @@ export class World {
      * large that sin() and frame maths on it lose their precision on the PS2.
      */
     this.time = 0;
+    /** Round time of the next pickup dropped from the sky. */
+    this.nextDropAt = DROP_START;
+    /** @type {string | null} kind of the last dropped pickup a player took, so the next drop differs */
+    this.lastTakenDrop = null;
+    /** @type {string | null} kind of the last drop, so the next one differs */
+    this.lastDrop = null;
   }
 
   update(dt) {
@@ -233,13 +249,22 @@ export class World {
         if (pickup.taken || !pickup.touches(player)) continue;
         pickup.take();
         player.collect(pickup.effect);
+        if (pickup.dropped) this.lastTakenDrop = pickup.name;
         log(`pickup ${pickup.name} taken by P${i + 1}: pickup ${box(pickup)}, player ${box(player)}`);
       }
     });
     for (const pickup of this.pickups) {
       const wasTaken = pickup.taken;
-      pickup.update(step);
-      if (wasTaken && !pickup.taken) log(`pickup ${pickup.name} back: ${box(pickup)}`);
+      pickup.update(step, this.level);
+      if (wasTaken && !pickup.taken) {
+        this.reshuffle(pickup);
+        log(`pickup ${pickup.name} back: ${box(pickup)}`);
+      }
+    }
+    if (this.pickups.some((pickup) => pickup.gone)) this.pickups = this.pickups.filter((pickup) => !pickup.gone);
+    if (this.time >= this.nextDropAt) {
+      this.nextDropAt += DROP_INTERVAL;
+      this.dropPickup();
     }
     if (LOG_PICKUPS_NEAR) this.logPickupsNear();
     // Debugging pickups that won't be collected: SELECT writes them all to debug.log.
@@ -308,6 +333,57 @@ export class World {
     }
     // Last, so it stays on top of the level and the players.
     renderHud(this.players, this.players.map((_, i) => this.roundWins[i] ?? 0));
+  }
+
+  /** A respawning ornament comes back as a random other kind, so a spot isn't always the same. */
+  reshuffle(pickup) {
+    const kinds = RESPAWN_KINDS.filter((name) => name !== pickup.name);
+    if (!RESPAWN_KINDS.includes(pickup.name) || kinds.length === 0) return;
+    const name = kinds[Math.floor(Math.random() * kinds.length)];
+    const sprite = findSprite(name);
+    if (sprite) pickup.become(name, sprite);
+  }
+
+  /**
+   * Drops a random pickup from above the screen into a random free column with
+   * something to land on. It's a kind that isn't out already (one of each at most),
+   * isn't the previous drop and isn't the one a player just took. When no kind fits,
+   * this drop is skipped. Pickups never change once they're out.
+   */
+  dropPickup() {
+    const dropped = this.pickups.filter((pickup) => pickup.dropped);
+    const kinds = DROPS.filter(
+      (name) =>
+        name !== this.lastDrop &&
+        name !== this.lastTakenDrop &&
+        !dropped.some((pickup) => pickup.name === name),
+    );
+    if (kinds.length === 0) return;
+    const name = kinds[Math.floor(Math.random() * kinds.length)];
+    const sprite = findSprite(name);
+    if (!sprite) return;
+    const { level } = this;
+    // Not on top of a drop that's already there or on its way down.
+    const used = new Set(this.pickups.filter((pickup) => pickup.dropped).map((pickup) => Math.floor(pickup.x + pickup.w / 2)));
+    const columns = [];
+    for (let x = 0; x < level.width; x++) {
+      if (used.has(x)) continue;
+      let top = 0;
+      while (top < level.height && level.isSolid(x, top)) top++;
+      let ground = top;
+      while (ground < level.height && !level.isSolid(x, ground)) ground++;
+      if (ground < level.height) columns.push({ x, top, ground });
+    }
+    if (columns.length === 0) return;
+    const { x, top, ground } = columns[Math.floor(Math.random() * columns.length)];
+    const w = sprite.cw;
+    const h = sprite.ch;
+    // Just above what the camera shows, and never below the open gap it falls into.
+    const startY = Math.min(this.camera.visibleArea().y0, top) - h - DROP_ABOVE_SCREEN;
+    const spawn = { name, sprite, x: x + 0.5 - w / 2, y: startY, w, h };
+    this.pickups.push(new Pickup(spawn, { landY: ground - h }));
+    this.lastDrop = name;
+    log(`drop ${name} in column ${x} at ${this.time.toFixed(2)}s`);
   }
 
   /** See LOG_PICKUPS_NEAR. */
