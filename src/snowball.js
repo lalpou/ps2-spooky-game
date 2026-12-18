@@ -1,21 +1,26 @@
 const SPEED = 14;
+// About 17 cells of range at 45°, 5 cells thrown flat.
+const GRAVITY = 12;
+// Keeps a long fall from moving more than a cell per step and passing through tiles.
+const MAX_FALL_SPEED = 20;
 const SIZE = 0.25;
 const COLOR = Color.new(240, 240, 255, 128);
 
-/** Flies straight until it hits a tile or a player, so ducking dodges a standing throw. */
+/** Flies in an arc until it hits a tile or a player. */
 export class Snowball {
   /**
-   * @param {number} x edge of the thrower it leaves from, in cells
-   * @param {number} y vertical center, in cells
-   * @param {1 | -1} direction
+   * @param {number} x center it is thrown from, in cells
+   * @param {number} y center it is thrown from, in cells
+   * @param {{x: number, y: number}} aim unit vector of the throw
    * @param {import("./player.js").Player} owner never hit by its own snowball
    */
-  constructor(x, y, direction, owner) {
-    this.x = direction > 0 ? x : x - SIZE;
+  constructor(x, y, aim, owner) {
+    this.x = x - SIZE / 2;
     this.y = y - SIZE / 2;
     this.w = SIZE;
     this.h = SIZE;
-    this.vx = direction * SPEED;
+    this.vx = aim.x * SPEED;
+    this.vy = aim.y * SPEED;
     this.owner = owner;
     this.alive = true;
   }
@@ -26,7 +31,9 @@ export class Snowball {
    * @param {import("./player.js").Player[]} players
    */
   update(dt, level, players) {
+    this.vy = Math.min(this.vy + GRAVITY * dt, MAX_FALL_SPEED);
     this.x += this.vx * dt;
+    this.y += this.vy * dt;
     if (level.overlapsSolid(this.x, this.y, this.w, this.h)) {
       this.alive = false;
       return;

@@ -9,8 +9,29 @@ export class Controller {
   }
 
   getLeftStick() {
-    let x = this.pad.lx / 128;
-    let y = this.pad.ly / 128;
+    return this.readStick(this.pad.lx, this.pad.ly);
+  }
+
+  getRightStick() {
+    return this.readStick(this.pad.rx, this.pad.ry);
+  }
+
+  /**
+   * Direction to throw in: the right stick, or the left stick while the right
+   * one is centered.
+   * @returns {{x: number, y: number} | null} unit vector, or null if both sticks are centered
+   */
+  getAim() {
+    for (const stick of [this.getRightStick(), this.getLeftStick()]) {
+      const length = Math.hypot(stick.x, stick.y);
+      if (length > 0) return { x: stick.x / length, y: stick.y / length };
+    }
+    return null;
+  }
+
+  readStick(rawX, rawY) {
+    let x = rawX / 128;
+    let y = rawY / 128;
 
     const length = Math.hypot(x, y);
     if (length < this.deadzone) return { x: 0, y: 0 };

@@ -35,6 +35,8 @@ const REFILL_TIME = 1;
 const HIT_INVULNERABLE_TIME = 1;
 /** Snowballs leave from this far down the hitbox, as a fraction of its height. */
 const THROW_HEIGHT = 0.3;
+/** Radians above horizontal for a throw with both sticks centered. */
+const DEFAULT_THROW_ANGLE = (15 * Math.PI) / 180;
 /** How fast the box blinks while invulnerable, in blinks per second. */
 const BLINK_RATE = 10;
 
@@ -137,7 +139,13 @@ export class Player {
       this.refillTime = 0;
     }
 
-    if (pad.justPressed(Pads.R2)) return this.throwSnowball();
+    if (pad.justPressed(Pads.R2)) {
+      const aim = controller.getAim() ?? {
+        x: this.facing * Math.cos(DEFAULT_THROW_ANGLE),
+        y: -Math.sin(DEFAULT_THROW_ANGLE),
+      };
+      return this.throwSnowball(aim);
+    }
     return null;
   }
 
@@ -181,13 +189,15 @@ export class Player {
     this.crouching = wantsCrouch;
   }
 
-  /** @returns {Snowball | null} */
-  throwSnowball() {
+  /**
+   * @param {{x: number, y: number}} aim unit vector to throw along
+   * @returns {Snowball | null}
+   */
+  throwSnowball(aim) {
     if (this.snowballs === 0 || this.throwCooldown > 0) return null;
     this.snowballs--;
     this.throwCooldown = THROW_COOLDOWN;
-    const x = this.facing > 0 ? this.x + this.w : this.x;
-    return new Snowball(x, this.y + this.h * THROW_HEIGHT, this.facing, this);
+    return new Snowball(this.x + this.w / 2, this.y + this.h * THROW_HEIGHT, aim, this);
   }
 
   /**
