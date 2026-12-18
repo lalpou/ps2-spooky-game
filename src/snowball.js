@@ -6,6 +6,9 @@ const GRAVITY = 20;
 const MAX_FALL_SPEED = 25;
 const SIZE = 0.25;
 const COLOR = Color.new(240, 240, 255, 128);
+// Splat: a ring that grows from the snowball's size where it hit something.
+const SPLAT_TIME = 0.2;
+const SPLAT_RADIUS = 0.6;
 
 /** Flies in an arc until it hits a tile or a player. */
 export class Snowball {
@@ -56,3 +59,31 @@ export class Snowball {
 
 const overlaps = (a, b) =>
   a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+
+/** A short ring where a snowball hit a player or a tile. */
+export class Splat {
+  /** @param {Snowball} snowball */
+  constructor(snowball) {
+    this.x = snowball.x + snowball.w / 2;
+    this.y = snowball.y + snowball.h / 2;
+    this.time = 0;
+  }
+
+  get alive() {
+    return this.time < SPLAT_TIME;
+  }
+
+  update(dt) {
+    this.time += dt;
+  }
+
+  /** @param {import("./camera.js").Camera2D} camera */
+  render(camera) {
+    const progress = this.time / SPLAT_TIME;
+    const radius = (SIZE / 2 + (SPLAT_RADIUS - SIZE / 2) * progress) * camera.scale;
+    const x = camera.toScreenX(this.x);
+    const y = camera.toScreenY(this.y);
+    Draw.circle(x, y, radius, COLOR, false);
+    if (progress < 0.5) Draw.circle(x, y, radius / 2, COLOR, true);
+  }
+}

@@ -1,6 +1,7 @@
 import { Camera2D } from "./camera.js";
 import { Level } from "./level.js";
 import { Player } from "./player.js";
+import { Splat } from "./snowball.js";
 
 const LEVEL_PATH = "assets/maps/level1.json";
 /** Tiles are this many pixels square at zoom 1. */
@@ -53,16 +54,26 @@ export class World {
     });
     /** @type {import("./snowball.js").Snowball[]} */
     this.snowballs = [];
+    /** @type {Splat[]} */
+    this.splats = [];
   }
 
   update(dt) {
     const step = Math.min(dt, MAX_DT);
+    const thrown = [];
     this.players.forEach((player, i) => {
       const snowball = player.update(step, this.controllers[i], this.level);
-      if (snowball) this.snowballs.push(snowball);
+      if (snowball) thrown.push(snowball);
     });
-    for (const snowball of this.snowballs) snowball.update(step, this.level, this.players);
-    this.snowballs = this.snowballs.filter((snowball) => snowball.alive);
+    for (const snowball of this.snowballs) {
+      snowball.update(step, this.level, this.players);
+      if (!snowball.alive) this.splats.push(new Splat(snowball));
+    }
+    // Snowballs start moving the frame after they are thrown, so even a point-blank
+    // throw is drawn at least once before it can hit.
+    this.snowballs = this.snowballs.filter((snowball) => snowball.alive).concat(thrown);
+    for (const splat of this.splats) splat.update(step);
+    this.splats = this.splats.filter((splat) => splat.alive);
   }
 
   /**
@@ -81,6 +92,7 @@ export class World {
     this.level.render(this.camera);
     for (const player of this.players) player.render(this.camera);
     for (const snowball of this.snowballs) snowball.render(this.camera);
+    for (const splat of this.splats) splat.render(this.camera);
     if (SHOW_HITBOXES) {
       for (const box of [...this.players, ...this.snowballs]) outlineHitbox(this.camera, box);
     }
