@@ -35,7 +35,7 @@ let music = null;
 let score = 0;
 
 // Set to false to rule out music streaming when testing on real hardware.
-const MUSIC_ENABLED = false;
+const MUSIC_ENABLED = true;
 
 /**
  * Played back to back in a shuffled order that reshuffles after every song has played.
@@ -98,8 +98,6 @@ const menu = new Menu(0, 0, 8);
 const menuOptions = [
   menu.addOption("1 Player", () => startCharacterSelect(1)),
   menu.addOption("2 Players", () => startCharacterSelect(2)),
-  menu.addOption("Scoreboard", () => gamestate.setState(4)),
-  menu.addOption("Exit"),
 ];
 for (const option of menuOptions) option.color = MENU_OPTION_COLOR;
 menu.setPos({
@@ -197,10 +195,41 @@ function buildScoreboard() {
 }
 
 const GAME_BACKGROUND = Color.new(20, 20, 35, 128);
-/** Seconds the result of a round shows before the next round, or the end screen, starts. */
-const ROUND_OVER_TIME = 2;
-/** @type {{time: number, label: Label} | null} set while a finished round's result shows */
+/**
+ * Seconds from the end of a round to the next round or the end screen, at least:
+ * the knockout plays, and it waits for the winner's star to land if that takes longer.
+ */
+const ROUND_OVER_TIME = 2.5;
+/** The same wait in practice, where there is no star, only the knockout. */
+const PRACTICE_OVER_TIME = 1.2;
+/** @type {{time: number, label: Label | null} | null} set once a round is decided; the label is for a draw */
 let roundOver = null;
+/** @type {number | null} who won the last round, from World.getWinner */
+let roundWinner = null;
+
+/** @type {import("./controller.js").Controller | null} the pad that paused the match and works the pause menu */
+let pausedBy = null;
+const PAUSE_DIM_COLOR = Color.new(0, 0, 0, 80);
+const pauseMenu = new Menu(0, 0, 10);
+pauseMenu.addOption("Resume", () => {
+  pausedBy = null;
+});
+pauseMenu.addOption("Main menu", () => gamestate.setState(0));
+const pauseScreen = new Composition(0, 0, Composition.VERTICAL, 30);
+pauseScreen.addItems(new Label("PAUSED", { scale: 2 }), pauseMenu);
+pauseScreen.setPos({
+  x: (canvas.width - pauseScreen.size.width) / 2,
+  y: (canvas.height - pauseScreen.size.height) / 2,
+});
+
+/** Draws the pause menu over the match and lets the pad that paused work it; START resumes too. */
+function updatePause() {
+  const { pad } = pausedBy;
+  Draw.rect(0, 0, canvas.width, canvas.height, PAUSE_DIM_COLOR);
+  pauseScreen.render();
+  if (pad.justPressed(Pads.START)) pausedBy = null;
+  else pauseMenu.update(pad);
+}
 
 // Shows each pad's raw state during play, to debug controller setups.
 const SHOW_INPUT_READOUT = false;
@@ -365,20 +394,30 @@ function main_loop() {
         world.telemetry.roundStart(world);
         score = 0;
         roundOver = null;
+        pausedBy = null;
+      }
+      // A frame that starts paused never updates the world, so the button that
+      // resumes isn't also read by the players as a jump.
+      if (pausedBy) {
+        timed("DRAW", () => world.render());
+        updatePause();
+        break;
       }
       timed("UPDATE", () => world.update(dt));
       timed("DRAW", () => world.render());
       if (LOG_ENABLED && controllerOne.pad.justPressed(Pads.SELECT)) world.telemetry.mark();
       if (SHOW_INPUT_READOUT) renderInputReadout();
       if (roundOver) {
-        roundOver.label.render(
-          (canvas.width - roundOver.label.size.width) / 2,
-          (canvas.height - roundOver.label.size.height) / 3,
-        );
+        if (roundOver.label) {
+          roundOver.label.render(
+            (canvas.width - roundOver.label.size.width) / 2,
+            (canvas.height - roundOver.label.size.height) / 3,
+          );
+        }
         roundOver.time -= dt;
-        if (roundOver.time <= 0) {
+        if (roundOver.time <= 0 && !world.awarding) {
           roundOver = null;
-          if (world.getMatchWinner() !== null) gamestate.setState(2);
+          if (world.practice || world.getMatchWinner() !== null) gamestate.setState(2);
           else {
             if (SHOW_SLOW_FRAMES) frameEvents.push("NEXT ROUND");
             timed("START", () => world.nextRound());
@@ -387,25 +426,27 @@ function main_loop() {
         }
       } else {
         const winner = world.getWinner();
-        if (winner !== null) world.telemetry.roundEnd(winner, world.players);
-        if (winner !== null && world.practice) {
-          gamestate.setState(2);
-        } else if (winner !== null) {
-          world.scoreRound(winner);
-          const text = winner >= 0 ? `PLAYER ${winner + 1} SCORES!` : "DRAW!";
-          if (SHOW_SLOW_FRAMES) frameEvents.push("BANNER");
-          roundOver = {
-            time: ROUND_OVER_TIME,
-            label: new Label(text, { scale: 2 }),
-          };
+        if (winner !== null) {
+          world.telemetry.roundEnd(winner, world.players);
+          roundWinner = winner;
+          if (world.practice) {
+            roundOver = { time: PRACTICE_OVER_TIME, label: null };
+          } else {
+            world.scoreRound(winner);
+            if (SHOW_SLOW_FRAMES) frameEvents.push("ROUND OVER");
+            roundOver = {
+              time: ROUND_OVER_TIME,
+              label: winner < 0 ? new Label("DRAW!", { scale: 2 }) : null,
+            };
+          }
         }
       }
-      if (controllerOne.pad.justPressed(Pads.START)) gamestate.setState(0);
+      pausedBy = world.controllers.find((controller) => controller.pad.justPressed(Pads.START)) ?? null;
       break;
     case 2:
       if (gameStateChanged) {
         if (world.practice) {
-          const cleared = world.getWinner() === 0;
+          const cleared = roundWinner === 0;
           endScreen = buildEndScreen(
             cleared ? "PLAYER 2 DOWN!" : "KNOCKED OUT!",
           );

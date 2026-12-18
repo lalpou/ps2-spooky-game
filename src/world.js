@@ -2,12 +2,13 @@ import { Camera2D } from "./camera.js";
 import { Level, findSprite } from "./level.js";
 import { Player } from "./player.js";
 import { Splash, Splat } from "./snowball.js";
-import { renderControls, renderHud } from "./hud.js";
+import { renderControls, renderHud, AWARD_FLIGHT_TIME, AWARD_LANDING_TIME } from "./hud.js";
 import { CHARACTERS } from "./characterselect.js";
 import { Telemetry } from "./telemetry.js";
 import { Pickup, RESPAWN_KINDS } from "./pickups.js";
 import { DamageNumber } from "./damage.js";
 import { log, LOG_ENABLED } from "./debuglog.js";
+import { Label } from "./ui/label.js";
 
 /** Every map, with the name the level picker shows. */
 export const MAPS = [
@@ -21,7 +22,7 @@ export const MAPS = [
   { path: "assets/maps/level8.json", name: "Snow Village" },
 ];
 /** Every round plays this map instead of the shuffle while set; null shuffles MAP_PATHS. */
-const FORCED_MAP = "assets/maps/level1.json";
+const FORCED_MAP = null;
 const MAP_PATHS = MAPS.map((map) => map.path);
 /** Rounds a player needs to win the match: best of 5. */
 export const ROUNDS_TO_WIN = 3;
@@ -109,6 +110,20 @@ const DROPS = ["xmas/ornament_gold", "xmas/ornament_purple", "xmas/ornament_red"
 /** Drops start this many cells above the top of the screen, so they fall into view. */
 const DROP_ABOVE_SCREEN = 0.5;
 
+/** Seconds counted down at the start of a round, during which nobody can act. */
+const COUNTDOWN_TIME = 3;
+/** Seconds "GO!" stays up once the round is on. */
+const GO_TIME = 0.6;
+const COUNTDOWN_STYLE = { scale: 4, color: Color.new(255, 255, 255, 128) };
+/** One label per second left, counted down from the last; made once, not every frame. */
+const COUNTDOWN_LABELS = Array.from(
+  { length: COUNTDOWN_TIME },
+  (_, i) => new Label(`${i + 1}`, COUNTDOWN_STYLE),
+);
+const GO_LABEL = new Label("GO!", COUNTDOWN_STYLE);
+/** The countdown sits this far down the screen, as a fraction of its height. */
+const COUNTDOWN_Y = 1 / 3;
+
 /**
  * Drops the items that are no longer alive, keeping the order of the rest. In place,
  * so a frame doesn't build a new array for every list of effects.
@@ -158,6 +173,12 @@ export class World {
   startMatch() {
     /** @type {number[]} rounds won, per player */
     this.roundWins = this.controllers.map(() => 0);
+    /**
+     * The star given for the round just won: seconds since it appeared, and whether it
+     * has reached the winner's score yet.
+     * @type {{winner: number, time: number, landed: boolean} | null}
+     */
+    this.award = null;
     this.nextRound();
   }
 
@@ -188,9 +209,17 @@ export class World {
     return this.mapPath;
   }
 
-  /** @param {number} winner index from getWinner; a draw (-1) scores nobody */
+  /**
+   * Starts a star on its way to the winner's score. The round counts as won when it lands.
+   * @param {number} winner index from getWinner; a draw (-1) scores nobody
+   */
   scoreRound(winner) {
-    if (winner >= 0) this.roundWins[winner]++;
+    if (winner >= 0) this.award = { winner, time: 0, landed: false };
+  }
+
+  /** @returns {boolean} true while a star is still on its way to a player's score */
+  get awarding() {
+    return this.award !== null && !this.award.landed;
   }
 
   /** @returns {number | null} index of the player who has won the match, if any */
@@ -243,8 +272,12 @@ export class World {
      * large that sin() and frame maths on it lose their precision on the PS2.
      */
     this.time = 0;
+    /** Seconds until the round starts; players can't act before then. */
+    this.countdown = COUNTDOWN_TIME;
+    /** Seconds "GO!" still shows. */
+    this.goTime = 0;
     /** Round time of the next pickup dropped from the sky. */
-    this.nextDropAt = DROP_START;
+    this.nextDropAt = COUNTDOWN_TIME + DROP_START;
     /** @type {string | null} kind of the last dropped pickup a player took, so the next drop differs */
     this.lastTakenDrop = null;
     /** @type {string | null} kind of the last drop, so the next one differs */
@@ -259,9 +292,18 @@ export class World {
     // Snowballs thrown this frame go on the end and start moving next frame, so even a
     // point-blank throw is drawn at least once before it can hit.
     const flying = snowballs.length;
+    const counting = this.countdown > 0;
+    if (counting) {
+      this.countdown -= step;
+      if (this.countdown <= 0) this.goTime = GO_TIME;
+    } else if (this.goTime > 0) {
+      this.goTime -= step;
+    }
+    this.updateAward(step);
     for (let i = 0; i < players.length; i++) {
       const player = players[i];
-      const snowball = player.update(step, this.controllers[i] ?? IDLE_CONTROLLER, level);
+      const controller = counting ? IDLE_CONTROLLER : (this.controllers[i] ?? IDLE_CONTROLLER);
+      const snowball = player.update(step, controller, level);
       if (snowball) {
         snowballs.push(snowball);
         telemetry.thrown(snowball, players);
@@ -333,6 +375,18 @@ export class World {
     }
   }
 
+  /** @param {number} dt seconds */
+  updateAward(dt) {
+    const { award } = this;
+    if (!award) return;
+    award.time += dt;
+    if (!award.landed && award.time >= AWARD_FLIGHT_TIME) {
+      award.landed = true;
+      this.roundWins[award.winner]++;
+    }
+    if (award.time >= AWARD_FLIGHT_TIME + AWARD_LANDING_TIME) this.award = null;
+  }
+
   /**
    * @returns {number | null} null while the round is on. Otherwise the index of
    * the last player standing, or -1 if nobody is. In practice player 1 wins by
@@ -378,8 +432,24 @@ export class World {
       }
     }
     // Last, so it stays on top of the level and the players.
-    renderHud(players, this.roundWins);
+    renderHud(players, this.roundWins, this.award);
     renderControls();
+    this.renderCountdown();
+  }
+
+  renderCountdown() {
+    let label = null;
+    if (this.countdown > 0) {
+      label = COUNTDOWN_LABELS[Math.min(COUNTDOWN_TIME, Math.ceil(this.countdown)) - 1];
+    } else if (this.goTime > 0) {
+      label = GO_LABEL;
+    }
+    if (!label) return;
+    const { width, height } = label.size;
+    label.render(
+      Math.round((this.camera.width - width) / 2),
+      Math.round(this.camera.height * COUNTDOWN_Y - height / 2),
+    );
   }
 
   /** A respawning ornament comes back as a random other kind, so a spot isn't always the same. */
