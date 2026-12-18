@@ -17,11 +17,13 @@ const sheet = (path, frames, w, h) => ({ image: new Image(path), frames, w, h })
 export const CHARACTERS = [
   {
     name: "PENGUIN",
+    dashTint: { r: 110, g: 190, b: 255 },
     idle: sheet("assets/snowpack/Players/Penguin/PenguinIdleAnim.png", 4, 16, 16),
     run: sheet("assets/snowpack/Players/Penguin/PenguinRunAnim.png", 4, 16, 18),
   },
   {
     name: "SNOWMAN",
+    dashTint: { r: 235, g: 245, b: 255 },
     idle: sheet("assets/snowpack/Players/SnowMan/SnowManIdle.png", 4, 16, 16),
     run: sheet("assets/snowpack/Players/SnowMan/SnowManRun.png", 4, 16, 18),
   },

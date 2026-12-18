@@ -23,7 +23,7 @@ const AIR = { accel: 65, decel: 30, turn: 110 };
 /** Peak of a held ground jump, in cells. */
 const JUMP_HEIGHT = 2.5;
 /** Height an air jump adds from the top of the first one, in cells. */
-const AIR_JUMP_HEIGHT = 1;
+const AIR_JUMP_HEIGHT = 2;
 /** Upward speed is multiplied by this when jump is released early, for short hops. */
 const JUMP_CUT = 0.4;
 /** Extra jumps allowed before landing again. */
@@ -58,7 +58,11 @@ const DODGE_SPEED = 16;
 const DODGE_TIME = 0.15;
 /** Seconds the player can't be hit, counted from the start of a dodge. */
 const DODGE_INVULNERABLE_TIME = 0.3;
-const DODGE_COOLDOWN = 0.6;
+const DODGE_COOLDOWN = 2;
+/** Recharge bar under the feet while the dash cools down, in cells. */
+const DASH_BAR = { width: 0.9, height: 0.12, gap: 0.1 };
+const DASH_BAR_BACK_COLOR = Color.new(15, 15, 30, 128);
+const DASH_BAR_FILL_COLOR = Color.new(140, 220, 255, 128);
 /**
  * Share of the dash's vertical speed kept when it ends. A little carry makes
  * an upward dash flow into the fall instead of stopping dead in the air.
@@ -89,6 +93,14 @@ const AIM_ARROW_LENGTH = 0.3;
 const AIM_ARROW_WIDTH = 0.3;
 /** How fast the box blinks while invulnerable, in blinks per second. */
 const BLINK_RATE = 10;
+/** Seconds each afterimage of a dash stays on screen while it fades. */
+const DASH_TRAIL_LIFE = 0.2;
+/** Alpha of a fresh afterimage; 128 is opaque. */
+const DASH_TRAIL_ALPHA = 80;
+/** How much the sprite stretches along the dash and thins across it. */
+const DASH_STRETCH = 0.35;
+/** The run cycle plays this many times faster during a dash, for a scrambling look. */
+const DASH_ANIMATION_SPEEDUP = 2.5;
 
 // Reload progress: a pie that fills clockwise from the top, above the player's head.
 const RELOAD_RADIUS = 0.25;
@@ -128,7 +140,8 @@ const countDown = (value, dt) => Math.max(0, value - dt);
 function horizontalRate(player, moveX) {
   const rates = player.grounded ? GROUND : AIR;
   if (moveX === 0) return rates.decel;
-  if (player.vx !== 0 && Math.sign(moveX) !== Math.sign(player.vx)) return rates.turn;
+  if (player.vx !== 0 && Math.sign(moveX) !== Math.sign(player.vx))
+    return rates.turn;
   return rates.accel;
 }
 
@@ -138,6 +151,17 @@ function horizontalRate(player, moveX) {
  * flicker between sides.
  */
 const AIM_TURN_THRESHOLD = 0.2;
+
+/**
+ * @typedef {object} SpritePose
+ * @property {import("./characterselect.js").Animation} animation
+ * @property {number} frame
+ * @property {boolean} mirrored
+ * @property {number} left in cells
+ * @property {number} top in cells
+ * @property {number} w in cells
+ * @property {number} h in cells
+ */
 
 export class Player {
   /**
@@ -168,6 +192,10 @@ export class Player {
     this.dodgeTime = 0;
     this.dodgeCooldown = 0;
     this.invulnerableTime = 0;
+    /** Seconds left of blinking after being hit; dashing is invulnerable too but doesn't blink. */
+    this.hurtTime = 0;
+    /** @type {{pose: SpritePose, age: number}[]} afterimages left behind by a dash, oldest first */
+    this.dashTrail = [];
     this.health = MAX_HEALTH;
     this.snowballs = MAX_SNOWBALLS;
     this.throwCooldown = 0;
@@ -200,24 +228,41 @@ export class Player {
     if (wasDodging && this.dodgeTime === 0) this.vy *= DODGE_END_VERTICAL_KEEP;
     this.dodgeCooldown = countDown(this.dodgeCooldown, dt);
     this.invulnerableTime = countDown(this.invulnerableTime, dt);
+    this.hurtTime = countDown(this.hurtTime, dt);
+    for (const ghost of this.dashTrail) ghost.age += dt;
+    this.dashTrail = this.dashTrail.filter(
+      (ghost) => ghost.age < DASH_TRAIL_LIFE,
+    );
     this.throwCooldown = countDown(this.throwCooldown, dt);
     this.animationTime += dt;
 
     const reloading =
-      pad.pressed(Pads.SQUARE) && this.grounded && this.snowballs < MAX_SNOWBALLS;
-    this.updateCrouch((controller.isDownHeld() || reloading) && this.grounded, level);
+      pad.pressed(Pads.SQUARE) &&
+      this.grounded &&
+      this.snowballs < MAX_SNOWBALLS;
+    this.updateCrouch(
+      (controller.isDownHeld() || reloading) && this.grounded,
+      level,
+    );
 
     const moveX = reloading ? 0 : controller.getMoveX();
     this.aim = controller.getAim();
     // The right stick wins over walking, so a player can back off while throwing forwards.
-    if (this.aim && Math.abs(this.aim.x) > AIM_TURN_THRESHOLD) this.facing = this.aim.x > 0 ? 1 : -1;
+    if (this.aim && Math.abs(this.aim.x) > AIM_TURN_THRESHOLD)
+      this.facing = this.aim.x > 0 ? 1 : -1;
     else if (moveX !== 0) this.facing = moveX > 0 ? 1 : -1;
 
     if (!reloading && pad.justPressed(Pads.L2) && this.dodgeCooldown === 0) {
-      this.dodgeDirection = controller.getMoveDirection() ?? { x: this.facing, y: 0 };
+      this.dodgeDirection = controller.getMoveDirection() ?? {
+        x: this.facing,
+        y: 0,
+      };
       this.dodgeTime = DODGE_TIME;
       this.dodgeCooldown = DODGE_COOLDOWN;
-      this.invulnerableTime = Math.max(this.invulnerableTime, DODGE_INVULNERABLE_TIME);
+      this.invulnerableTime = Math.max(
+        this.invulnerableTime,
+        DODGE_INVULNERABLE_TIME,
+      );
     }
 
     if (this.dodgeTime > 0) {
@@ -225,7 +270,9 @@ export class Player {
       this.vy = this.dodgeDirection.y * DODGE_SPEED;
     } else {
       const speed = this.crouching ? CROUCH_SPEED : RUN_SPEED;
-      this.vx = reloading ? 0 : approach(this.vx, moveX * speed, horizontalRate(this, moveX) * dt);
+      this.vx = reloading
+        ? 0
+        : approach(this.vx, moveX * speed, horizontalRate(this, moveX) * dt);
       if (!reloading) this.updateJump(dt, pad);
       const gravity = this.vy < 0 ? RISE_GRAVITY : FALL_GRAVITY;
       this.vy = Math.min(this.vy + gravity * dt, MAX_FALL_SPEED);
@@ -233,6 +280,9 @@ export class Player {
 
     this.moveX(this.vx * dt, level);
     this.moveY(this.vy * dt, level);
+    if (this.dodgeTime > 0 && this.character) {
+      this.dashTrail.push({ pose: this.spritePose(), age: 0 });
+    }
     if (this.fellOut(level)) this.health = 0;
 
     const running = this.grounded && Math.abs(this.vx) > RUN_ANIMATION_SPEED;
@@ -258,9 +308,13 @@ export class Player {
 
   updateJump(dt, pad) {
     if (this.grounded) this.airJumpsLeft = AIR_JUMPS;
-    this.coyoteTime = this.grounded ? COYOTE_TIME : countDown(this.coyoteTime, dt);
+    this.coyoteTime = this.grounded
+      ? COYOTE_TIME
+      : countDown(this.coyoteTime, dt);
     const jumpPressed = pad.justPressed(Pads.CROSS);
-    this.jumpBuffer = jumpPressed ? JUMP_BUFFER : countDown(this.jumpBuffer, dt);
+    this.jumpBuffer = jumpPressed
+      ? JUMP_BUFFER
+      : countDown(this.jumpBuffer, dt);
 
     if (this.jumpBuffer > 0 && this.coyoteTime > 0) {
       this.jump(JUMP_SPEED);
@@ -330,6 +384,7 @@ export class Player {
     if (this.invulnerable || !this.alive) return false;
     this.health--;
     this.invulnerableTime = HIT_INVULNERABLE_TIME;
+    this.hurtTime = HIT_INVULNERABLE_TIME;
     return true;
   }
 
@@ -339,11 +394,17 @@ export class Player {
     this.x += dx;
     const top = Math.floor(this.y + EPSILON);
     const bottom = Math.floor(this.y + this.h - EPSILON);
-    const edge = dx > 0 ? Math.floor(this.x + this.w - EPSILON) : Math.floor(this.x + EPSILON);
+    const edge =
+      dx > 0
+        ? Math.floor(this.x + this.w - EPSILON)
+        : Math.floor(this.x + EPSILON);
     for (let ty = top; ty <= bottom; ty++) {
       if (!level.isSolid(edge, ty)) continue;
       const lift = this.y + this.h - ty;
-      if (lift <= LEDGE_LIFT && !level.overlapsSolid(this.x, this.y - lift, this.w, this.h)) {
+      if (
+        lift <= LEDGE_LIFT &&
+        !level.overlapsSolid(this.x, this.y - lift, this.w, this.h)
+      ) {
         this.y -= lift;
         this.vy = Math.min(this.vy, 0);
         return;
@@ -365,7 +426,8 @@ export class Player {
     if (leftHit === level.isSolid(right, row)) return false;
     const shift = leftHit ? left + 1 - this.x : right - (this.x + this.w);
     if (Math.abs(shift) > HEAD_NUDGE) return false;
-    if (level.overlapsSolid(this.x + shift, this.y, this.w, this.h)) return false;
+    if (level.overlapsSolid(this.x + shift, this.y, this.w, this.h))
+      return false;
     this.x += shift;
     return true;
   }
@@ -377,7 +439,10 @@ export class Player {
     this.y += dy;
     const left = Math.floor(this.x + EPSILON);
     const right = Math.floor(this.x + this.w - EPSILON);
-    const edge = dy > 0 ? Math.floor(this.y + this.h - EPSILON) : Math.floor(this.y + EPSILON);
+    const edge =
+      dy > 0
+        ? Math.floor(this.y + this.h - EPSILON)
+        : Math.floor(this.y + EPSILON);
     if (dy < 0 && this.nudgePastCorner(level, left, right, edge)) return;
     for (let tx = left; tx <= right; tx++) {
       if (!level.isSolid(tx, edge)) continue;
@@ -394,7 +459,7 @@ export class Player {
 
   /** @param {import("./camera.js").Camera2D} camera */
   render(camera) {
-    const blinkedOut = Math.floor(this.invulnerableTime * BLINK_RATE * 2) % 2 === 1;
+    const blinkedOut = Math.floor(this.hurtTime * BLINK_RATE * 2) % 2 === 1;
     let top = this.y;
     if (this.character) {
       top = this.renderCharacter(camera, blinkedOut);
@@ -410,7 +475,22 @@ export class Player {
       maxAmmo: MAX_SNOWBALLS,
     });
     if (this.reloadTime > 0) this.renderReload(camera, statusTop);
+    if (this.dodgeCooldown > 0) this.renderDashCooldown(camera);
     if (this.aim) this.renderAim(camera);
+  }
+
+  /** @param {import("./camera.js").Camera2D} camera */
+  renderDashCooldown(camera) {
+    const { width, height, gap } = DASH_BAR;
+    const x = this.x + this.w / 2 - width / 2;
+    const y = this.y + this.h + gap;
+    const back = camera.toScreenRect(x, y, width, height);
+    const barHeight = Math.max(2, back.h);
+    Draw.rect(back.x, back.y, back.w, barHeight, DASH_BAR_BACK_COLOR);
+    const charged = 1 - this.dodgeCooldown / DODGE_COOLDOWN;
+    const fill = Math.round(back.w * charged);
+    if (fill > 0)
+      Draw.rect(back.x, back.y, fill, barHeight, DASH_BAR_FILL_COLOR);
   }
 
   /**
@@ -443,21 +523,86 @@ export class Player {
    * @param {boolean} hidden skip drawing, only work out where the top is
    * @returns {number} world y of the sprite's top edge
    */
-  renderCharacter(camera, hidden) {
-    const animation = this.running ? this.character.run : this.character.idle;
-    const fps = this.running ? RUN_FPS : IDLE_FPS;
+  /**
+   * Which frame to draw and where, in cells. While dashing the run cycle plays
+   * fast and the sprite stretches along the dash, centred on the hitbox.
+   * @returns {SpritePose}
+   */
+  spritePose() {
+    const dashing = this.dodgeTime > 0;
+    const animation =
+      this.running || dashing ? this.character.run : this.character.idle;
+    let fps = this.running ? RUN_FPS : IDLE_FPS;
+    if (dashing) fps = RUN_FPS * DASH_ANIMATION_SPEEDUP;
     const frame = Math.floor(this.animationTime * fps) % animation.frames;
-    const squash = this.crouching ? CROUCH_HEIGHT / HEIGHT : 1;
-    const w = animation.w / SPRITE_PIXELS_PER_CELL;
-    const h = (animation.h / SPRITE_PIXELS_PER_CELL) * squash;
-    const left = this.x + this.w / 2 - w / 2;
-    const top = this.y + this.h - h;
-    if (!hidden) {
-      const r = camera.toScreenRect(left, top, w, h);
-      const mirrored = SPRITES_FACE_RIGHT ? this.facing < 0 : this.facing > 0;
-      drawFrame(animation, frame, r.x, r.y, r.w, r.h, mirrored);
+    let w = animation.w / SPRITE_PIXELS_PER_CELL;
+    let h =
+      (animation.h / SPRITE_PIXELS_PER_CELL) *
+      (this.crouching ? CROUCH_HEIGHT / HEIGHT : 1);
+    const mirrored = SPRITES_FACE_RIGHT ? this.facing < 0 : this.facing > 0;
+    if (!dashing) {
+      return {
+        animation,
+        frame,
+        mirrored,
+        w,
+        h,
+        left: this.x + this.w / 2 - w / 2,
+        top: this.y + this.h - h,
+      };
     }
-    return top;
+    const across = Math.abs(this.dodgeDirection.x);
+    const along = Math.abs(this.dodgeDirection.y);
+    w *= 1 + DASH_STRETCH * across - (DASH_STRETCH / 2) * along;
+    h *= 1 + DASH_STRETCH * along - (DASH_STRETCH / 2) * across;
+    const centerX = this.x + this.w / 2;
+    const centerY = this.y + this.h / 2;
+    return {
+      animation,
+      frame,
+      mirrored,
+      w,
+      h,
+      left: centerX - w / 2,
+      top: centerY - h / 2,
+    };
+  }
+
+  /**
+   * @param {import("./camera.js").Camera2D} camera
+   * @param {SpritePose} pose
+   * @param {number} [tint]
+   */
+  drawPose(camera, pose, tint) {
+    const r = camera.toScreenRect(pose.left, pose.top, pose.w, pose.h);
+    drawFrame(
+      pose.animation,
+      pose.frame,
+      r.x,
+      r.y,
+      r.w,
+      r.h,
+      pose.mirrored,
+      tint,
+    );
+  }
+
+  /** @param {import("./camera.js").Camera2D} camera */
+  renderDashTrail(camera) {
+    const { r, g, b } = this.character.dashTint;
+    for (const ghost of this.dashTrail) {
+      const alpha = Math.round(
+        DASH_TRAIL_ALPHA * (1 - ghost.age / DASH_TRAIL_LIFE),
+      );
+      this.drawPose(camera, ghost.pose, Color.new(r, g, b, alpha));
+    }
+  }
+
+  renderCharacter(camera, hidden) {
+    const pose = this.spritePose();
+    this.renderDashTrail(camera);
+    if (!hidden) this.drawPose(camera, pose);
+    return Math.min(pose.top, this.y + this.h - pose.h);
   }
 
   /**
@@ -472,7 +617,10 @@ export class Player {
     const segments = Math.ceil(progress * RELOAD_SEGMENTS);
     const pointAt = (fraction) => {
       const angle = fraction * Math.PI * 2 - Math.PI / 2;
-      return { x: cx + Math.cos(angle) * radius, y: cy + Math.sin(angle) * radius };
+      return {
+        x: cx + Math.cos(angle) * radius,
+        y: cy + Math.sin(angle) * radius,
+      };
     };
     let from = pointAt(0);
     for (let i = 1; i <= segments; i++) {
