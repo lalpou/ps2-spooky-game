@@ -8,9 +8,19 @@ const DOWN_THRESHOLD = 0.6;
  */
 const FULL_TILT = 0.5;
 
+/** Both rumble motors at full strength. */
+const RUMBLE_ON = 255;
+
 export class Controller {
+  /**
+   * @param {number} pad port, 0 or 1
+   * @param {number} deadzone stick tilt below this counts as centred, 0 to 1
+   */
   constructor(pad, deadzone) {
+    this.port = pad;
     this.pad = Pads.get(pad);
+    /** Seconds of rumble left; the motors run until they are told to stop. */
+    this.rumbleTime = 0;
     this.deadzone = deadzone;
     /** The deadzone in raw stick units, squared, to test a resting stick without a square root. */
     this.rawDeadzoneSquared = deadzone * 128 * (deadzone * 128);
@@ -78,7 +88,24 @@ export class Controller {
     return this.pad.pressed(Pads.DOWN) || this.pad.ly / 128 > DOWN_THRESHOLD;
   }
 
-  update() {
+  /**
+   * Rumbles for this long. A rumble already going carries on until the later of the two ends.
+   * @param {number} seconds
+   */
+  rumble(seconds) {
+    if (this.rumbleTime <= 0) Pads.rumble(this.port, RUMBLE_ON, RUMBLE_ON);
+    this.rumbleTime = Math.max(this.rumbleTime, seconds);
+  }
+
+  /** @param {number} dt seconds since the last frame, on every screen so a rumble always ends */
+  update(dt) {
     this.pad.update();
+    if (this.rumbleTime > 0) {
+      this.rumbleTime -= dt;
+      if (this.rumbleTime <= 0) {
+        this.rumbleTime = 0;
+        Pads.rumble(this.port, 0, 0);
+      }
+    }
   }
 }

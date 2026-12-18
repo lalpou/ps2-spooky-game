@@ -328,11 +328,6 @@ while (true) {
 function main_loop() {
   nextFrame();
   const frameStart = Timer.getTime(frameTimer);
-  trace("pads");
-  timed("PADS", () => {
-    for (const controller of controllers) controller.update();
-  });
-  trace("music");
   const now = Timer.getTime(frameTimer);
   // Timer.getTime is a 32-bit signed microsecond count that flips to negative
   // after about 36 minutes. Taking the difference as 32-bit keeps that frame's
@@ -340,6 +335,11 @@ function main_loop() {
   // by over an hour (players invulnerable, unable to throw or dash).
   const dt = ((now - t) | 0) / 1000000;
   t = now;
+  trace("pads");
+  timed("PADS", () => {
+    for (const controller of controllers) controller.update(dt);
+  });
+  trace("music");
   timed("MUSIC", () => updateSoundtrack(dt));
 
   const state = gamestate.getState();

@@ -54,6 +54,8 @@ const IDLE_CONTROLLER = {
 const SHOW_HITBOXES = false;
 const HITBOX_COLOR = Color.new(0, 255, 0, 128);
 /** PS2 ADPCM, made with tools/make-adpcm.py. */
+/** Seconds a player's pad rumbles when a snowball hits them. */
+const HIT_RUMBLE_TIME = 0.25;
 const HIT_SOUND_PATH = "assets/sfx/snowball-hit.adp";
 const LEVEL_HITBOX_COLOR = Color.new(255, 60, 60, 128);
 const ICE_HITBOX_COLOR = Color.new(0, 255, 255, 128);
@@ -316,6 +318,8 @@ export class World {
       if (taken.length === 0) continue;
       for (let t = 0; t < taken.length; t++) {
         damageNumbers.push(new DamageNumber(player, taken[t].amount, taken[t].effect));
+        // Only a snowball's hit, not a poison or fire tick. Practice's player 2 has no pad.
+        if (taken[t].effect === null) this.controllers[i]?.rumble(HIT_RUMBLE_TIME);
       }
       taken.length = 0;
     }
