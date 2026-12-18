@@ -88,14 +88,43 @@ export class CharacterSelect {
         if (pad.justPressed(Pads.CIRCLE)) this.ready[i] = false;
         continue;
       }
-      if (moved) {
-        const count = CHARACTERS.length;
-        this.choices[i] = (this.choices[i] + direction + count) % count;
+      if (moved) this.moveToFree(i, direction);
+      if (pad.justPressed(Pads.CROSS) && !this.isTaken(this.choices[i], i)) {
+        this.ready[i] = true;
+        this.clearFrom(this.choices[i], i);
+      } else if (i === 0 && pad.justPressed(Pads.CIRCLE)) {
+        return "back";
       }
-      if (pad.justPressed(Pads.CROSS)) this.ready[i] = true;
-      else if (i === 0 && pad.justPressed(Pads.CIRCLE)) return "back";
     }
     return this.ready.every(Boolean) ? "start" : null;
+  }
+
+  /** @returns {boolean} true if a player other than `player` has locked in `character` */
+  isTaken(character, player) {
+    return this.choices.some((c, p) => p !== player && c === character && this.ready[p]);
+  }
+
+  /**
+   * Steps the player's cursor in `direction` to the next character nobody else has
+   * locked in. Stays put if every other character is taken.
+   */
+  moveToFree(player, direction) {
+    const count = CHARACTERS.length;
+    let choice = this.choices[player];
+    for (let step = 0; step < count; step++) {
+      choice = (choice + direction + count) % count;
+      if (!this.isTaken(choice, player)) {
+        this.choices[player] = choice;
+        return;
+      }
+    }
+  }
+
+  /** Moves players still choosing off a character someone just locked in. */
+  clearFrom(character, owner) {
+    this.choices.forEach((c, p) => {
+      if (p !== owner && c === character && !this.ready[p]) this.moveToFree(p, 1);
+    });
   }
 
   render() {
