@@ -40,6 +40,8 @@ const IDLE_CONTROLLER = {
 // and the outline of the level's solid tiles, with ice in its own colour.
 const SHOW_HITBOXES = false;
 const HITBOX_COLOR = Color.new(0, 255, 0, 128);
+/** PS2 ADPCM, made with tools/make-adpcm.py. */
+const HIT_SOUND_PATH = "assets/sfx/snowball-hit.adp";
 const LEVEL_HITBOX_COLOR = Color.new(255, 60, 60, 128);
 const ICE_HITBOX_COLOR = Color.new(0, 255, 255, 128);
 
@@ -49,7 +51,7 @@ const ICE_HITBOX_COLOR = Color.new(0, 255, 255, 128);
  * @param {T[]} items
  * @returns {T[]} a shuffled copy
  */
-function shuffled(items) {
+export function shuffled(items) {
   const copy = [...items];
   for (let i = copy.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -84,8 +86,13 @@ export class World {
     /** @type {import("./characterselect.js").Character[]} picked per player, used from the next reset */
     this.characters = [];
     this.camera = new Camera2D(TILE_SIZE * MAX_ZOOM, CAMERA_PADDING);
-    /** @type {Map<string, Level>} each map is loaded once and kept */
-    this.levels = new Map();
+    this.hitSound = Sound.Sfx(HIT_SOUND_PATH);
+    /**
+     * Every map, loaded up front: reading from the disc while the soundtrack
+     * streams can starve the stream and make it stutter.
+     * @type {Map<string, Level>}
+     */
+    this.levels = new Map(MAP_PATHS.map((path) => [path, Level.load(path)]));
     /** @type {string[]} maps still to come before they are shuffled again */
     this.mapQueue = [];
     /** @type {string | null} */
@@ -102,7 +109,7 @@ export class World {
 
   /** Starts a fresh round on the next map in the shuffle. */
   nextRound() {
-    this.level = this.loadLevel(this.nextMapPath());
+    this.level = this.levels.get(this.nextMapPath());
     this.reset();
   }
 
@@ -120,16 +127,6 @@ export class World {
     }
     this.mapPath = this.mapQueue.shift();
     return this.mapPath;
-  }
-
-  /** @param {string} path */
-  loadLevel(path) {
-    let level = this.levels.get(path);
-    if (!level) {
-      level = Level.load(path);
-      this.levels.set(path, level);
-    }
-    return level;
   }
 
   /** @param {number} winner index from getWinner; a draw (-1) scores nobody */
@@ -180,7 +177,10 @@ export class World {
       snowball.update(step, this.level, this.players);
       if (!snowball.alive) {
         this.splats.push(new Splat(snowball));
-        if (snowball.hitTarget) this.splats.push(new Splash(snowball));
+        if (snowball.hitTarget) {
+          this.splats.push(new Splash(snowball));
+          this.hitSound.play();
+        }
       }
     }
     // Snowballs start moving the frame after they are thrown, so even a point-blank

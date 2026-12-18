@@ -1,6 +1,6 @@
 import { Controller } from "./src/controller.js";
 import { GameState } from "./src/gamestate.js";
-import { World, PLAYER_COLORS } from "./src/world.js";
+import { World, PLAYER_COLORS, shuffled } from "./src/world.js";
 import { CharacterSelect } from "./src/characterselect.js";
 import { TitleScreen } from "./src/titlescreen.js";
 import { Menu } from "./src/ui/menu.js";
@@ -34,10 +34,30 @@ let score = 0;
 // Set to false to rule out music streaming when testing on real hardware.
 const MUSIC_ENABLED = true;
 
+/**
+ * Played back to back in a shuffled order that reshuffles after every song has played.
+ * Songs are 16-bit stereo WAVs at 22050 Hz with a plain 44-byte header. Athena refills
+ * streams 4 KB at a time and audsrv refuses that for formats whose ring buffer is under
+ * 8 KB, such as 22050 Hz mono, which then play silence.
+ */
+const SOUNDTRACK = [
+  "assets/music/all-i-want-for-christmas.wav",
+  "assets/music/feliz-navidad.wav",
+  "assets/music/merry-little-christmas.wav",
+  "assets/music/let-it-snow.wav",
+  "assets/music/the-christmas-song.wav",
+];
+/** @type {string[]} songs still to come before the soundtrack is shuffled again */
+let playlist = [];
+let songPath = null;
+/** Seconds until the current song is over and the next one starts. */
+let songTimeLeft = 0;
+
 function playMusic(path) {
   if (!MUSIC_ENABLED) return;
   if (music) music.free();
   music = null;
+  songPath = path;
   // Athena's stream loader doesn't check fopen() for null, so a missing file
   // crashes the EE instead of throwing a JS error.
   if (!std.exists(path)) {
@@ -45,8 +65,29 @@ function playMusic(path) {
     return;
   }
   music = Sound.Stream(path);
+  // Reading a WAV stream's length pauses and restarts it, so it is read once
+  // here, before playing, and the song's end is timed from it.
+  songTimeLeft = music.length / 1000;
+  // Looping is the stream setting the game has always used; the next song
+  // replaces this one when its time is up.
   music.loop = true;
   music.play();
+}
+
+function playNextSong() {
+  if (playlist.length === 0) {
+    playlist = shuffled(SOUNDTRACK);
+    if (playlist[0] === songPath && playlist.length > 1)
+      playlist.push(playlist.shift());
+  }
+  playMusic(playlist.shift());
+}
+
+/** @param {number} dt seconds since the last frame */
+function updateSoundtrack(dt) {
+  if (!music) return;
+  songTimeLeft -= dt;
+  if (songTimeLeft <= 0) playNextSong();
 }
 
 const margin = 20;
@@ -185,6 +226,8 @@ function renderFps(dt) {
   fpsLabel.render(canvas.width - fpsLabel.size.width - margin, margin);
 }
 
+playNextSong();
+
 const frameTimer = Timer.new();
 let t = Timer.getTime(frameTimer);
 
@@ -197,6 +240,7 @@ function main_loop() {
   const now = Timer.getTime(frameTimer);
   const dt = (now - t) / 1000000;
   t = now;
+  updateSoundtrack(dt);
 
   const state = gamestate.getState();
   Screen.clear(state === 1 ? GAME_BACKGROUND : undefined);
@@ -204,7 +248,6 @@ function main_loop() {
   lastState = state;
   switch (state) {
     case 0:
-      if (gameStateChanged) playMusic("assets/_old/halloween-start-music.wav");
       titleScreen.update(dt);
       titleScreen.render();
       menu.update(controllerOne.pad);
@@ -212,7 +255,6 @@ function main_loop() {
       break;
     case 1:
       if (gameStateChanged) {
-        playMusic("assets/_old/halloween-maze-song.wav");
         world.startMatch();
         score = 0;
         roundOver = null;
@@ -238,7 +280,10 @@ function main_loop() {
         } else if (winner !== null) {
           world.scoreRound(winner);
           const text = winner >= 0 ? `PLAYER ${winner + 1} SCORES!` : "DRAW!";
-          roundOver = { time: ROUND_OVER_TIME, label: new Label(text, { scale: 2 }) };
+          roundOver = {
+            time: ROUND_OVER_TIME,
+            label: new Label(text, { scale: 2 }),
+          };
         }
       }
       if (controllerOne.pad.justPressed(Pads.START)) gamestate.setState(0);
@@ -250,7 +295,10 @@ function main_loop() {
           endScreen = buildEndScreen(cleared ? "PLAYER 2 DOWN!" : "KNOCKED OUT!");
         } else {
           const winner = world.getMatchWinner();
-          endScreen = buildEndScreen(`PLAYER ${winner + 1} WINS`, world.roundWins.join(" - "));
+          endScreen = buildEndScreen(
+            `PLAYER ${winner + 1} WINS`,
+            world.roundWins.join(" - "),
+          );
         }
       }
       endScreen.menu.update(controllerOne.pad);
@@ -276,8 +324,14 @@ function main_loop() {
       scoreboard.render();
       break;
     case 5: {
-      if (gameStateChanged) characterSelect = new CharacterSelect(PLAYER_COLORS.slice(0, playerCount));
-      const result = characterSelect.update(dt, controllers.slice(0, playerCount));
+      if (gameStateChanged)
+        characterSelect = new CharacterSelect(
+          PLAYER_COLORS.slice(0, playerCount),
+        );
+      const result = characterSelect.update(
+        dt,
+        controllers.slice(0, playerCount),
+      );
       if (result === "start") {
         world.characters = characterSelect.picks;
         world.setMode(playerCount, playerCount === 1);
