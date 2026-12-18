@@ -128,16 +128,11 @@ function horizontalRate(player, moveX) {
 }
 
 /**
- * Players can't throw behind themselves. An aim pointing backwards is turned
- * straight up, or straight down if it points down-and-back.
- * @param {{x: number, y: number} | null} aim unit vector
- * @param {1 | -1} facing
- * @returns {{x: number, y: number} | null}
+ * Sideways part of the right stick's aim that turns the player to face it.
+ * Aiming nearly straight up or down keeps the current facing, so it doesn't
+ * flicker between sides.
  */
-function aimInFacing(aim, facing) {
-  if (!aim || aim.x * facing >= 0) return aim;
-  return { x: 0, y: aim.y > 0 ? 1 : -1 };
-}
+const AIM_TURN_THRESHOLD = 0.2;
 
 export class Player {
   /**
@@ -157,6 +152,8 @@ export class Player {
     this.character = null;
     /** @type {1 | -1} */
     this.facing = 1;
+    /** Dodges go the way the player is walking, which can be away from where they face. */
+    this.dodgeDirection = 1;
     this.grounded = false;
     this.crouching = false;
     this.jumping = false;
@@ -204,17 +201,20 @@ export class Player {
     this.updateCrouch((controller.isDownHeld() || reloading) && this.grounded, level);
 
     const moveX = reloading ? 0 : controller.getMoveX();
-    if (moveX !== 0) this.facing = moveX > 0 ? 1 : -1;
-    this.aim = aimInFacing(controller.getAim(), this.facing);
+    this.aim = controller.getAim();
+    // The right stick wins over walking, so a player can back off while throwing forwards.
+    if (this.aim && Math.abs(this.aim.x) > AIM_TURN_THRESHOLD) this.facing = this.aim.x > 0 ? 1 : -1;
+    else if (moveX !== 0) this.facing = moveX > 0 ? 1 : -1;
 
     if (!reloading && pad.justPressed(Pads.L2) && this.dodgeCooldown === 0) {
+      this.dodgeDirection = moveX !== 0 ? Math.sign(moveX) : this.facing;
       this.dodgeTime = DODGE_TIME;
       this.dodgeCooldown = DODGE_COOLDOWN;
       this.invulnerableTime = Math.max(this.invulnerableTime, DODGE_INVULNERABLE_TIME);
     }
 
     if (this.dodgeTime > 0) {
-      this.vx = this.facing * DODGE_SPEED;
+      this.vx = this.dodgeDirection * DODGE_SPEED;
       this.vy = 0;
     } else {
       const speed = this.crouching ? CROUCH_SPEED : RUN_SPEED;
