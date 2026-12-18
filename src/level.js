@@ -21,6 +21,15 @@ const HANGING = /^(?:xmas\/)?(icicles?|garland_|stocking_|bell_|ornament_)/;
 
 /** @type {Map<string, Map<string, object>>} sprite sheets by JSON path, loaded once and shared by all levels */
 const sheetCache = new Map();
+/**
+ * Sheet images still to be locked in VRAM. Both sheets are drawn interleaved every frame,
+ * so locked they aren't evicted and re-uploaded mid-frame. Athena can only lock a texture
+ * that is already in VRAM, which happens the first time it's drawn, so they're locked
+ * after drawing rather than when loaded. The Christmas sheet is an 8-bit palette PNG
+ * (about 230 KB of VRAM instead of 900 KB), so locking it leaves room for the rest.
+ * @type {Set<Image>}
+ */
+const unlockedSheets = new Set();
 /** @type {Map<string, {image: Image, w: number, h: number}>} backgrounds by path */
 const backgroundCache = new Map();
 
@@ -37,10 +46,7 @@ function loadSheet(jsonPath, prefix) {
   const sheet = JSON.parse(text);
   // The sheet's image sits next to its JSON file.
   const image = new Image(jsonPath.replace(/[^/]*$/, sheet.meta?.image ?? sheet.image));
-  // The map's own tile sheet is drawn every frame between the character sheets, so it
-  // stays in VRAM instead of being re-uploaded. The big Christmas sheet only has a few
-  // props per map and isn't locked, to leave VRAM for everything else.
-  if (prefix === "") image.lock();
+  unlockedSheets.add(image);
   const cellPixels = sheet.meta?.tile_size ?? sheet.grid_px;
   const sprites = new Map();
   for (const [name, f] of Object.entries(sheet.frames ?? sheet.sprites)) {
@@ -225,6 +231,9 @@ export class Level {
       image.width = camera.toScreenX(x + w) - left;
       image.height = camera.toScreenY(y + h) - top;
       image.draw(left, top);
+    }
+    for (const image of unlockedSheets) {
+      if (image.lock()) unlockedSheets.delete(image);
     }
   }
 
