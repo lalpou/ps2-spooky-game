@@ -3,6 +3,10 @@ import { drawFrame } from "./sprite.js";
 import { drawStatus } from "./status.js";
 import { STATUS_TIME, EFFECT_COLORS, EFFECT_TINTS } from "./pickups.js";
 
+// PS2 ADPCM, made with tools/make-adpcm.py. Loaded once here: players are made anew every round.
+const JUMP_SOUND = Sound.Sfx("assets/sfx/jump.adp");
+const DASH_SOUND = Sound.Sfx("assets/sfx/dash.adp");
+
 // Units are cells and seconds, y grows downwards.
 // Movement feel: everything that decides how snappy running and jumping are.
 
@@ -326,6 +330,7 @@ export class Player {
         y: 0,
       };
       this.dodgeTime = DODGE_TIME;
+      DASH_SOUND.play();
       this.dodgeCooldown = DODGE_COOLDOWN;
       this.invulnerableTime = DODGE_INVULNERABLE_TIME;
     }
@@ -401,6 +406,7 @@ export class Player {
   }
 
   jump(speed) {
+    JUMP_SOUND.play();
     this.vy = -speed;
     this.jumping = true;
     this.jumpBuffer = 0;
