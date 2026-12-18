@@ -59,6 +59,11 @@ const DODGE_TIME = 0.15;
 /** Seconds the player can't be hit, counted from the start of a dodge. */
 const DODGE_INVULNERABLE_TIME = 0.3;
 const DODGE_COOLDOWN = 0.6;
+/**
+ * Share of the dash's vertical speed kept when it ends. A little carry makes
+ * an upward dash flow into the fall instead of stopping dead in the air.
+ */
+const DODGE_END_VERTICAL_KEEP = 0.3;
 
 export const MAX_HEALTH = 3;
 export const MAX_SNOWBALLS = 3;
@@ -152,8 +157,8 @@ export class Player {
     this.character = null;
     /** @type {1 | -1} */
     this.facing = 1;
-    /** Dodges go the way the player is walking, which can be away from where they face. */
-    this.dodgeDirection = 1;
+    /** Dashes go the way the left stick points, which can be away from where they face. */
+    this.dodgeDirection = { x: 1, y: 0 };
     this.grounded = false;
     this.crouching = false;
     this.jumping = false;
@@ -190,7 +195,9 @@ export class Player {
    */
   update(dt, controller, level) {
     const pad = controller.pad;
+    const wasDodging = this.dodgeTime > 0;
     this.dodgeTime = countDown(this.dodgeTime, dt);
+    if (wasDodging && this.dodgeTime === 0) this.vy *= DODGE_END_VERTICAL_KEEP;
     this.dodgeCooldown = countDown(this.dodgeCooldown, dt);
     this.invulnerableTime = countDown(this.invulnerableTime, dt);
     this.throwCooldown = countDown(this.throwCooldown, dt);
@@ -207,15 +214,15 @@ export class Player {
     else if (moveX !== 0) this.facing = moveX > 0 ? 1 : -1;
 
     if (!reloading && pad.justPressed(Pads.L2) && this.dodgeCooldown === 0) {
-      this.dodgeDirection = moveX !== 0 ? Math.sign(moveX) : this.facing;
+      this.dodgeDirection = controller.getMoveDirection() ?? { x: this.facing, y: 0 };
       this.dodgeTime = DODGE_TIME;
       this.dodgeCooldown = DODGE_COOLDOWN;
       this.invulnerableTime = Math.max(this.invulnerableTime, DODGE_INVULNERABLE_TIME);
     }
 
     if (this.dodgeTime > 0) {
-      this.vx = this.dodgeDirection * DODGE_SPEED;
-      this.vy = 0;
+      this.vx = this.dodgeDirection.x * DODGE_SPEED;
+      this.vy = this.dodgeDirection.y * DODGE_SPEED;
     } else {
       const speed = this.crouching ? CROUCH_SPEED : RUN_SPEED;
       this.vx = reloading ? 0 : approach(this.vx, moveX * speed, horizontalRate(this, moveX) * dt);

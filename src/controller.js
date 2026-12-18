@@ -56,6 +56,18 @@ export class Controller {
     return Math.sign(x) * amount;
   }
 
+  /**
+   * Direction the D-pad or left stick points, for dashing.
+   * @returns {{x: number, y: number} | null} unit vector, or null while both are centered
+   */
+  getMoveDirection() {
+    const dx = (this.pad.pressed(Pads.RIGHT) ? 1 : 0) - (this.pad.pressed(Pads.LEFT) ? 1 : 0);
+    const dy = (this.pad.pressed(Pads.DOWN) ? 1 : 0) - (this.pad.pressed(Pads.UP) ? 1 : 0);
+    const stick = dx !== 0 || dy !== 0 ? { x: dx, y: dy } : this.getLeftStick();
+    const length = Math.hypot(stick.x, stick.y);
+    return length > 0 ? { x: stick.x / length, y: stick.y / length } : null;
+  }
+
   /** @returns {boolean} true while the D-pad or left stick is held down */
   isDownHeld() {
     return this.pad.pressed(Pads.DOWN) || this.pad.ly / 128 > DOWN_THRESHOLD;
