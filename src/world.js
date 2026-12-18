@@ -9,18 +9,20 @@ import { Pickup } from "./pickups.js";
 import { DamageNumber } from "./damage.js";
 import { log } from "./debuglog.js";
 
-const MAP_PATHS = [
-  "assets/maps/level1.json",
-  "assets/maps/level2.json",
-  "assets/maps/level3.json",
-  "assets/maps/level4.json", // Summit
-  "assets/maps/level5.json", // Glacier Crossing
-  "assets/maps/level6.json", // Frost Spire
-  "assets/maps/level7.json", // Ice Cavern
-  "assets/maps/level8.json", // Snow Village
+/** Every map, with the name the level picker shows. */
+export const MAPS = [
+  { path: "assets/maps/level1.json", name: "Level 1" },
+  { path: "assets/maps/level2.json", name: "Level 2" },
+  { path: "assets/maps/level3.json", name: "Level 3" },
+  { path: "assets/maps/level4.json", name: "Summit" },
+  { path: "assets/maps/level5.json", name: "Glacier Crossing" },
+  { path: "assets/maps/level6.json", name: "Frost Spire" },
+  { path: "assets/maps/level7.json", name: "Ice Cavern" },
+  { path: "assets/maps/level8.json", name: "Snow Village" },
 ];
 /** Every round plays this map instead of the shuffle while set; null shuffles MAP_PATHS. */
 const FORCED_MAP = "assets/maps/level1.json";
+const MAP_PATHS = MAPS.map((map) => map.path);
 /** Rounds a player needs to win the match: best of 5. */
 export const ROUNDS_TO_WIN = 3;
 /** Tiles are this many pixels square at zoom 1. */
@@ -121,6 +123,8 @@ export class World {
     this.mapQueue = [];
     /** @type {string | null} */
     this.mapPath = null;
+    /** @type {string | null} map picked in the level picker, played every round instead of the shuffle */
+    this.pickedMapPath = null;
     this.startMatch();
   }
 
@@ -143,6 +147,10 @@ export class World {
    * @returns {string}
    */
   nextMapPath() {
+    if (this.pickedMapPath) {
+      this.mapPath = this.pickedMapPath;
+      return this.mapPath;
+    }
     if (FORCED_MAP) return (this.mapPath = FORCED_MAP);
     if (this.mapQueue.length === 0) {
       this.mapQueue = shuffled(MAP_PATHS);
@@ -173,6 +181,15 @@ export class World {
   setMode(playerCount, practice) {
     this.controllers = this.allControllers.slice(0, playerCount);
     this.practice = practice;
+    this.pickedMapPath = null;
+  }
+
+  /**
+   * Plays this map every round until the mode changes; null goes back to the shuffle.
+   * @param {string | null} path
+   */
+  pickMap(path) {
+    this.pickedMapPath = path;
   }
 
   reset() {
@@ -278,6 +295,7 @@ export class World {
 
     this.level.render(this.camera, this.time);
     for (const pickup of this.pickups) pickup.render(this.camera, this.time);
+    this.telemetry.render(this.camera, this.level.renderStats);
     for (const player of this.players) player.render(this.camera);
     for (const snowball of this.snowballs) snowball.render(this.camera);
     for (const splat of this.splats) splat.render(this.camera);

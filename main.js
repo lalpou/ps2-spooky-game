@@ -1,6 +1,6 @@
 import { Controller } from "./src/controller.js";
 import { GameState } from "./src/gamestate.js";
-import { World, PLAYER_COLORS, shuffled } from "./src/world.js";
+import { World, PLAYER_COLORS, MAPS, shuffled } from "./src/world.js";
 import { CharacterSelect } from "./src/characterselect.js";
 import { TitleScreen } from "./src/titlescreen.js";
 import { Menu } from "./src/ui/menu.js";
@@ -113,6 +113,21 @@ menu.setPos({
   y: titleScreen.titleBottom + MENU_GAP_BELOW_TITLE,
 });
 
+/** Level picker for 1 player, shown after character select. Built once so it remembers the last pick. */
+const levelMenu = new Menu(0, 0, 8);
+for (const map of [{ path: null, name: "Random" }, ...MAPS]) {
+  levelMenu.addOption(map.name, () => {
+    world.pickMap(map.path);
+    gamestate.setState(1);
+  });
+}
+const levelPicker = new Composition(0, 0, Composition.VERTICAL, 20);
+levelPicker.addItems(new Label("CHOOSE A LEVEL", { scale: 2 }), levelMenu);
+levelPicker.setPos({
+  x: (canvas.width - levelPicker.size.width) / 2,
+  y: (canvas.height - levelPicker.size.height) / 2,
+});
+
 let endScreen = null;
 
 /** Title above a Retry/Menu menu, centered as one block. */
@@ -212,7 +227,7 @@ function renderInputReadout() {
   });
 }
 // Frames per second in the top-right corner, to check the game holds 60 on the console.
-const SHOW_FPS = false;
+const SHOW_FPS = true;
 /** Seconds the FPS is averaged over before the number updates. */
 const FPS_WINDOW = 0.5;
 const fpsLabel = new Label("", { color: Color.new(255, 255, 255, 128) });
@@ -242,7 +257,8 @@ let frameParts = {};
 function timed(name, fn) {
   const start = Timer.getTime(frameTimer);
   const result = fn();
-  frameParts[name] = (frameParts[name] ?? 0) + Timer.getTime(frameTimer) - start;
+  frameParts[name] =
+    (frameParts[name] ?? 0) + Timer.getTime(frameTimer) - start;
   return result;
 }
 
@@ -272,7 +288,9 @@ function logFrame(state, totalUs, flipUs) {
       .map(([name, us]) => `${name} ${toMs(us)}`)
       .join(" ");
     slowLabel.text = `SLOW ${slowFrameCount}: ${toMs(totalUs)}MS ${bigParts}`;
-    slowDetailLabel.text = frameEvents.length ? frameEvents.join(" ") : `SCREEN ${state}${effects}`;
+    slowDetailLabel.text = frameEvents.length
+      ? frameEvents.join(" ")
+      : `SCREEN ${state}${effects}`;
   }
   frameEvents = [];
   frameParts = {};
@@ -354,6 +372,7 @@ function main_loop() {
       }
       timed("UPDATE", () => world.update(dt));
       timed("DRAW", () => world.render());
+      if (controllerOne.pad.justPressed(Pads.SELECT)) world.telemetry.mark();
       if (SHOW_INPUT_READOUT) renderInputReadout();
       if (roundOver) {
         roundOver.label.render(
@@ -391,7 +410,9 @@ function main_loop() {
       if (gameStateChanged) {
         if (world.practice) {
           const cleared = world.getWinner() === 0;
-          endScreen = buildEndScreen(cleared ? "PLAYER 2 DOWN!" : "KNOCKED OUT!");
+          endScreen = buildEndScreen(
+            cleared ? "PLAYER 2 DOWN!" : "KNOCKED OUT!",
+          );
         } else {
           const winner = world.getMatchWinner();
           endScreen = buildEndScreen(
@@ -437,7 +458,7 @@ function main_loop() {
       if (result === "start") {
         world.characters = characterSelect.picks;
         world.setMode(playerCount, playerCount === 1);
-        gamestate.setState(1);
+        gamestate.setState(playerCount === 1 ? 6 : 1);
       } else if (result === "back") {
         gamestate.setState(0);
       }
@@ -450,6 +471,13 @@ function main_loop() {
       characterSelect.render();
       break;
     }
+    case 6:
+      levelMenu.update(controllerOne.pad);
+      if (controllerOne.pad.justPressed(Pads.CIRCLE)) gamestate.setState(5);
+      titleScreen.update(dt);
+      titleScreen.renderBackground();
+      levelPicker.render();
+      break;
   }
 
   if (SHOW_FPS) renderFps(dt);

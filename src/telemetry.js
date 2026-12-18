@@ -2,6 +2,7 @@
 // (hits not landing, players stuck) can be traced afterwards from the file.
 import { log, logMemory } from "./debuglog.js";
 import { DODGE_INVULNERABLE_TIME } from "./player.js";
+import { describeSheets } from "./level.js";
 
 /** Seconds of play between two snapshots of every player and snowball. */
 const SNAPSHOT_INTERVAL = 5;
@@ -62,6 +63,9 @@ export class Telemetry {
     /** @type {Map<import("./snowball.js").Snowball, Flight>} */
     this.flights = new Map();
     this.nextId = 1;
+    /** @type {{camera: {x: number, y: number, scale: number}, stats: import("./level.js").RenderStats, sheets: string} | null} */
+    this.lastRender = null;
+    this.renderSignature = "";
     this.startRound();
   }
 
@@ -74,6 +78,7 @@ export class Telemetry {
     this.counts = { throws: 0, hits: 0, refused: 0, tiles: 0, fell: 0 };
     /** @type {Set<string>} anomalies already logged this round */
     this.warned = new Set();
+    this.renderSignature = "";
   }
 
   /** @param {import("./world.js").World} world */
@@ -147,6 +152,7 @@ export class Telemetry {
         ` snowballs=${snowballs.length} ${counts}`,
     );
     players.forEach((player, i) => log(`  ${describePlayer(player, i)}`));
+    this.logRender("  render");
     for (const snowball of snowballs) {
       const flight = this.flights.get(snowball);
       log(`  ball #${flight?.id ?? "?"} ${describeBox(snowball)} vx=${num(snowball.vx)} vy=${num(snowball.vy)} age=${num(flight?.age ?? NaN)}`);
@@ -154,6 +160,49 @@ export class Telemetry {
     this.frames = 0;
     this.minDt = Infinity;
     this.maxDt = 0;
+  }
+
+  /**
+   * Call after the level is drawn. Logs the camera and every decoration drawn
+   * whenever the set of drawn decorations or the sheets' VRAM locks change, so a
+   * decoration missing on screen can be checked against what was sent to Athena.
+   * @param {import("./camera.js").Camera2D} camera
+   * @param {import("./level.js").RenderStats | null} stats
+   */
+  render(camera, stats) {
+    if (!stats) return;
+    const sheets = describeSheets();
+    this.lastRender = { camera: { x: camera.x, y: camera.y, scale: camera.scale }, stats, sheets };
+    const signature = `${sheets} ${stats.decorations.map((d) => d.id).join(",")}`;
+    if (signature === this.renderSignature) return;
+    this.renderSignature = signature;
+    this.logRender("RENDER changed");
+  }
+
+  /** Logs the last render in full; for a button to press the moment something looks wrong. */
+  mark() {
+    log("MARK pressed");
+    this.logRender("  render");
+    logMemory();
+  }
+
+  /** @param {string} label */
+  logRender(label) {
+    if (!this.lastRender) return;
+    const { camera, stats, sheets } = this.lastRender;
+    log(
+      `${label} camera x=${camera.x.toFixed(3)} y=${camera.y.toFixed(3)} scale=${camera.scale.toFixed(3)}` +
+        ` draws=${stats.draws} switches=${stats.switches} decorations=${stats.decorations.length} ${sheets}`,
+    );
+    for (const d of stats.decorations) {
+      log(`    deco #${d.id} ${d.name} at ${d.left},${d.top} size ${d.width}x${d.height}`);
+    }
+    const { area } = stats;
+    log(`    area x0=${area.x0} y0=${area.y0} x1=${area.x1} y1=${area.y1}`);
+    for (const c of stats.culls) {
+      const tests = c.tests.map((t) => (t ? 1 : 0)).join("");
+      log(`    cull #${c.id} x=${c.x} y=${c.y} w=${c.w} h=${c.h} x+w=${c.x + c.w} y+h=${c.y + c.h} tests(LRAB)=${tests}`);
+    }
   }
 
   /**

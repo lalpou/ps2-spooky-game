@@ -1,6 +1,7 @@
 // A level drawn with tools/map-editor. The file format is described in
 // tools/map-editor/README.md. Cells are 1x1 world units, y grows downwards.
 
+import { LOG_ENABLED } from "./debuglog.js";
 import { PICKUPS } from "./pickups.js";
 
 /** Keeps edges that exactly touch a tile from counting as overlapping it. */
@@ -32,6 +33,8 @@ const sheetCache = new Map();
  * @type {Set<Image>}
  */
 const unlockedSheets = new Set();
+/** @type {Map<string, Image>} every sprite sheet image by JSON path, for render logging */
+const sheetImages = new Map();
 /** @type {Map<string, {image: Image, w: number, h: number}>} backgrounds by path */
 const backgroundCache = new Map();
 
@@ -49,6 +52,7 @@ function loadSheet(jsonPath, prefix) {
   // The sheet's image sits next to its JSON file.
   const image = new Image(jsonPath.replace(/[^/]*$/, sheet.meta?.image ?? sheet.image));
   unlockedSheets.add(image);
+  sheetImages.set(jsonPath, image);
   const cellPixels = sheet.meta?.tile_size ?? sheet.grid_px;
   const sprites = new Map();
   for (const [name, f] of Object.entries(sheet.frames ?? sheet.sprites)) {
@@ -57,6 +61,7 @@ function loadSheet(jsonPath, prefix) {
       image, x: f.x, y: f.y, w: f.w, h: f.h,
       cw: f.w / cellPixels, ch: f.h / cellPixels,
       category: f.category ?? "", hanging: HANGING.test(key), animation: null, fps: 0,
+      name: key, decoration: prefix !== "",
     });
   }
   // An animation plays when its first frame is placed.
@@ -93,6 +98,24 @@ function loadBackground(path) {
     backgroundCache.set(path, { image, w: image.width, h: image.height });
   }
   return backgroundCache.get(path);
+}
+
+/**
+ * @typedef {object} RenderStats
+ * @property {number} draws tiles drawn
+ * @property {number} switches times the drawn sheet changed from the tile before
+ * @property {{id: number, name: string, left: number, top: number, width: number, height: number}[]} decorations
+ *   drawn sprites from the extra sheets, with their index in Level.tiles and screen rect
+ * @property {{x0: number, y0: number, x1: number, y1: number}} area visible world area, for reference
+ * @property {{id: number, x: number, y: number, w: number, h: number, tests: boolean[]}[]} culls
+ *   every decoration tile with the result of each culling test: left of, right of, above, below the area
+ */
+
+/** @returns {string} each sprite sheet's file and whether Athena has it locked in VRAM */
+export function describeSheets() {
+  return [...sheetImages]
+    .map(([path, image]) => `${path.replace(/^.*\//, "")}:${image.locked() ? "locked" : "UNLOCKED"}`)
+    .join(" ");
 }
 
 export class Level {
@@ -241,25 +264,50 @@ export class Level {
       Draw.rect(sky.x, sky.y, sky.w, sky.h, SKY_COLOR);
     }
 
-    const area = camera.visibleArea();
-    for (const tile of this.tiles) {
+    const screenW = camera.width | 0;
+    const screenH = camera.height | 0;
+    const stats = LOG_ENABLED ? { draws: 0, switches: 0, decorations: [], area: camera.visibleArea(), culls: [] } : null;
+    let lastImage = null;
+    for (let i = 0; i < this.tiles.length; i++) {
+      const tile = this.tiles[i];
       const { x, y, w, h } = tile;
-      if (x + w <= area.x0 || x >= area.x1 || y + h <= area.y0 || y >= area.y1) continue;
+      // QuickJS on the PS2 gets some comparisons between two non-integer doubles wrong,
+      // which culled on-screen decorations, so the test only compares whole screen pixels.
+      const left = camera.toScreenX(x) | 0;
+      const top = camera.toScreenY(y) | 0;
+      const right = camera.toScreenX(x + w) | 0;
+      const bottom = camera.toScreenY(y + h) | 0;
+      const left0 = right <= 0;
+      const right0 = left >= screenW;
+      const above0 = bottom <= 0;
+      const below0 = top >= screenH;
+      if (stats && tile.sprite.decoration) {
+        stats.culls.push({ id: i, x, y, w, h, tests: [left0, right0, above0, below0] });
+      }
+      if (left0 || right0 || above0 || below0) continue;
       let { sprite } = tile;
       if (sprite.animation) {
         sprite = sprite.animation[Math.floor(time * sprite.fps) % sprite.animation.length];
       }
-      const left = camera.toScreenX(x);
-      const top = camera.toScreenY(y);
       const { image } = sprite;
       image.startx = sprite.x;
       image.starty = sprite.y;
       image.endx = sprite.x + sprite.w;
       image.endy = sprite.y + sprite.h;
-      image.width = camera.toScreenX(x + w) - left;
-      image.height = camera.toScreenY(y + h) - top;
+      image.width = right - left;
+      image.height = bottom - top;
       image.draw(left, top);
+      if (stats) {
+        stats.draws++;
+        if (image !== lastImage) stats.switches++;
+        lastImage = image;
+        if (sprite.decoration) {
+          stats.decorations.push({ id: i, name: sprite.name, left, top, width: image.width, height: image.height });
+        }
+      }
     }
+    /** @type {RenderStats | null} what the last render drew, when logging is on */
+    this.renderStats = stats;
     for (const image of unlockedSheets) {
       if (image.lock()) unlockedSheets.delete(image);
     }
