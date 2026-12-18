@@ -36,6 +36,8 @@ The palette only offers tiles whose PNG is still in `assets/pixel-platformer/<ca
 | Zoom | + / − |
 | Grid on/off | G |
 
+A start has to go on a cell with no main-layer tile, because those tiles are solid in the game. The editor refuses a start placed on one. If you later paint a main-layer tile over a start, the start gets a red outline and the status bar warns about it.
+
 Resize keeps the bottom-left corner in place, so rows are added or removed at the top.
 
 Tiles larger than one cell, such as the 32×32 doors, are placed with their top-left corner in the cell you click.

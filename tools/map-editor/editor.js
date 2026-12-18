@@ -12,6 +12,8 @@ const SPAWNS = [
   { id: "player2", label: "Player 2", mark: "2", key: "2", color: "#ff5a5a" },
 ];
 const DEFAULT_SIZE = { width: 40, height: 15 };
+// In the game every main-layer tile is solid, so a start needs an empty main-layer cell.
+const SOLID_LAYER = "main";
 const ZOOMS = [1, 2, 3, 4, 6, 8];
 const MAX_UNDO = 200;
 const SKY = "#8fb8d8";
@@ -272,6 +274,11 @@ function render() {
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(spawn.mark, p.x * s + s / 2, p.y * s + s / 2 + 1);
+    if (isBlocked(p)) {
+      ctx.strokeStyle = "#ff2020";
+      ctx.lineWidth = 3;
+      ctx.strokeRect(p.x * s + 1.5, p.y * s + 1.5, s - 3, s - 3);
+    }
   }
 
   if (state.grid) {
@@ -314,6 +321,13 @@ function renderStatus() {
   parts.push(`${state.map.width}×${state.map.height}`);
   const status = $("#status");
   status.textContent = parts.join("   |   ");
+  const blocked = SPAWNS.filter((sp) => state.map.spawns[sp.id] && isBlocked(state.map.spawns[sp.id]));
+  if (blocked.length) {
+    const warning = document.createElement("span");
+    warning.className = "error";
+    warning.textContent = `   |   ${blocked.map((sp) => sp.label).join(" and ")} start inside a solid tile`;
+    status.append(warning);
+  }
   if (state.dirty) {
     const dirty = document.createElement("span");
     dirty.className = "dirty";
@@ -339,6 +353,13 @@ function flash(text, error = false) {
 }
 
 // ------------------------------------------------------------------ editing
+
+/** @returns {boolean} true if a player starting in this cell would be inside a solid tile */
+function isBlocked({ x, y }) {
+  return Boolean(state.map.layers[SOLID_LAYER][y]?.[x]);
+}
+
+const spawnLabel = (id) => SPAWNS.find((sp) => sp.id === id)?.label ?? id;
 
 function cellAt(event, clamp = false) {
   const rect = canvas.getBoundingClientRect();
@@ -407,7 +428,12 @@ canvas.addEventListener("pointerdown", (e) => {
   const before = beginEdit();
 
   if (state.tool.startsWith("spawn:")) {
-    state.map.spawns[state.tool.slice("spawn:".length)] = erase ? null : cell;
+    const id = state.tool.slice("spawn:".length);
+    if (!erase && isBlocked(cell)) {
+      flash(`${spawnLabel(id)} can't start inside a ${SOLID_LAYER}-layer tile, it's solid`, true);
+      return;
+    }
+    state.map.spawns[id] = erase ? null : cell;
     commitEdit(before);
     return;
   }
