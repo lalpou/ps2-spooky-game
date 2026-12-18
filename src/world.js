@@ -7,7 +7,7 @@ const TILE_SIZE = 16;
 /** Closest the camera zooms in on the players; fully zoomed out it shows the whole level. */
 const MAX_ZOOM = 2;
 const CAMERA_PADDING = 3;
-const PLAYER_COLORS = [Color.new(220, 60, 60, 128), Color.new(60, 120, 230, 128)];
+export const PLAYER_COLORS = [Color.new(220, 60, 60, 128), Color.new(60, 120, 230, 128)];
 // A frame hitch (loading, the first frame) would otherwise move players
 // further than one cell in a step and let them pass through tiles.
 const MAX_DT = 1 / 30;
@@ -35,6 +35,8 @@ export class World {
   /** @param {import("./controller.js").Controller[]} controllers one per player */
   constructor(controllers) {
     this.controllers = controllers;
+    /** @type {import("./characterselect.js").Character[]} picked per player, used from the next reset */
+    this.characters = [];
     this.camera = new Camera2D(TILE_SIZE * MAX_ZOOM, CAMERA_PADDING);
     const { width, height } = Screen.getMode();
     this.levelWidth = Math.floor(width / TILE_SIZE);
@@ -46,7 +48,9 @@ export class World {
     this.level = new Level(this.levelWidth, this.levelHeight);
     this.players = this.controllers.map((_, i) => {
       const spawn = this.level.spawns[i];
-      return new Player(spawn.x, spawn.y, PLAYER_COLORS[i]);
+      const player = new Player(spawn.x, spawn.y, PLAYER_COLORS[i]);
+      player.character = this.characters[i] ?? null;
+      return player;
     });
     /** @type {import("./snowball.js").Snowball[]} */
     this.snowballs = [];

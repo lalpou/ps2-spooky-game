@@ -1,6 +1,7 @@
 import { Controller } from "./src/controller.js";
 import { GameState } from "./src/gamestate.js";
-import { World } from "./src/world.js";
+import { World, PLAYER_COLORS } from "./src/world.js";
+import { CharacterSelect } from "./src/characterselect.js";
 import { Menu } from "./src/ui/menu.js";
 import { Label } from "./src/ui/label.js";
 import { Composition } from "./src/ui/composition.js";
@@ -18,6 +19,7 @@ let lastState = null;
 const controllers = [new Controller(0, 0.25), new Controller(1, 0.25)];
 const controllerOne = controllers[0];
 const world = new World(controllers);
+const characterSelect = new CharacterSelect(PLAYER_COLORS.slice(0, controllers.length));
 let music = null;
 let score = 0;
 
@@ -42,7 +44,7 @@ function playMusic(path) {
 const margin = 20;
 
 const menu = new Menu(0, 0, 10);
-menu.addOption("Play", () => gamestate.setState(1));
+menu.addOption("Play", () => gamestate.setState(5));
 menu.addOption("Scoreboard", () => gamestate.setState(4));
 menu.addOption("Exit");
 menu.setPos({
@@ -216,6 +218,18 @@ function main_loop() {
       if (controllerOne.pad.justPressed(Pads.CIRCLE)) gamestate.setState(0);
       scoreboard.render();
       break;
+    case 5: {
+      if (gameStateChanged) characterSelect.reset();
+      const result = characterSelect.update(dt, controllers);
+      if (result === "start") {
+        world.characters = characterSelect.picks;
+        gamestate.setState(1);
+      } else if (result === "back") {
+        gamestate.setState(0);
+      }
+      characterSelect.render();
+      break;
+    }
   }
 
   Screen.flip();

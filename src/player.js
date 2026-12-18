@@ -1,4 +1,5 @@
 import { Snowball } from "./snowball.js";
+import { drawFrame } from "./sprite.js";
 
 // Units are cells and seconds, y grows downwards.
 const GRAVITY = 45;
@@ -60,6 +61,20 @@ const RELOAD_SEGMENTS = 16;
 const RELOAD_FILL_COLOR = Color.new(240, 240, 255, 128);
 const RELOAD_RING_COLOR = Color.new(255, 255, 255, 128);
 
+/** Sprite sheet pixels per cell: the 16px character frames are one cell wide. */
+const SPRITE_PIXELS_PER_CELL = 16;
+/** The character sheets are drawn facing left, so they are mirrored when facing right. */
+const SPRITES_FACE_RIGHT = false;
+const IDLE_FPS = 6;
+const RUN_FPS = 10;
+/** Below this horizontal speed, in cells per second, the idle animation plays. */
+const RUN_ANIMATION_SPEED = 0.5;
+// A downward triangle in the player's color above their head, telling players apart
+// when both picked the same character.
+const MARKER_WIDTH = 0.4;
+const MARKER_HEIGHT = 0.25;
+const MARKER_GAP = 0.15;
+
 /** Keeps edges that exactly touch a tile from counting as overlapping it. */
 const EPSILON = 0.0001;
 
@@ -88,6 +103,8 @@ export class Player {
     this.vx = 0;
     this.vy = 0;
     this.color = color;
+    /** @type {import("./characterselect.js").Character | null} drawn as a plain box when null */
+    this.character = null;
     /** @type {1 | -1} */
     this.facing = 1;
     this.grounded = false;
@@ -103,6 +120,9 @@ export class Player {
     this.snowballs = MAX_SNOWBALLS;
     this.throwCooldown = 0;
     this.reloadTime = 0;
+    /** Seconds since the current animation started. */
+    this.animationTime = 0;
+    this.running = false;
   }
 
   get alive() {
@@ -125,6 +145,7 @@ export class Player {
     this.dodgeCooldown = countDown(this.dodgeCooldown, dt);
     this.invulnerableTime = countDown(this.invulnerableTime, dt);
     this.throwCooldown = countDown(this.throwCooldown, dt);
+    this.animationTime += dt;
 
     const reloading =
       pad.pressed(Pads.SQUARE) && this.grounded && this.snowballs < MAX_SNOWBALLS;
@@ -152,6 +173,10 @@ export class Player {
 
     this.moveX(this.vx * dt, level);
     this.moveY(this.vy * dt, level);
+
+    const running = this.grounded && Math.abs(this.vx) > RUN_ANIMATION_SPEED;
+    if (running !== this.running) this.animationTime = 0;
+    this.running = running;
 
     // Letting go of Square before the time is up loses the progress.
     this.reloadTime = reloading ? this.reloadTime + dt : 0;
@@ -270,17 +295,63 @@ export class Player {
 
   /** @param {import("./camera.js").Camera2D} camera */
   render(camera) {
-    if (this.reloadTime > 0) this.renderReload(camera);
     const blinkedOut = Math.floor(this.invulnerableTime * BLINK_RATE * 2) % 2 === 1;
-    if (blinkedOut) return;
-    const r = camera.toScreenRect(this.x, this.y, this.w, this.h);
-    Draw.rect(r.x, r.y, r.w, r.h, this.color);
+    let top = this.y;
+    if (this.character) {
+      top = this.renderCharacter(camera, blinkedOut);
+    } else if (!blinkedOut) {
+      const r = camera.toScreenRect(this.x, this.y, this.w, this.h);
+      Draw.rect(r.x, r.y, r.w, r.h, this.color);
+    }
+
+    const markerTop = top - MARKER_GAP - MARKER_HEIGHT;
+    this.renderMarker(camera, markerTop);
+    if (this.reloadTime > 0) this.renderReload(camera, markerTop);
   }
 
-  /** @param {import("./camera.js").Camera2D} camera */
-  renderReload(camera) {
+  /**
+   * Draws the character's sprite, centered on the hitbox and standing on its
+   * bottom edge. Crouching squashes it to the crouched hitbox height.
+   * @param {import("./camera.js").Camera2D} camera
+   * @param {boolean} hidden skip drawing, only work out where the top is
+   * @returns {number} world y of the sprite's top edge
+   */
+  renderCharacter(camera, hidden) {
+    const animation = this.running ? this.character.run : this.character.idle;
+    const fps = this.running ? RUN_FPS : IDLE_FPS;
+    const frame = Math.floor(this.animationTime * fps) % animation.frames;
+    const squash = this.crouching ? CROUCH_HEIGHT / HEIGHT : 1;
+    const w = animation.w / SPRITE_PIXELS_PER_CELL;
+    const h = (animation.h / SPRITE_PIXELS_PER_CELL) * squash;
+    const left = this.x + this.w / 2 - w / 2;
+    const top = this.y + this.h - h;
+    if (!hidden) {
+      const r = camera.toScreenRect(left, top, w, h);
+      const mirrored = SPRITES_FACE_RIGHT ? this.facing < 0 : this.facing > 0;
+      drawFrame(animation, frame, r.x, r.y, r.w, r.h, mirrored);
+    }
+    return top;
+  }
+
+  /**
+   * @param {import("./camera.js").Camera2D} camera
+   * @param {number} top world y of the marker's top edge
+   */
+  renderMarker(camera, top) {
     const cx = camera.toScreenX(this.x + this.w / 2);
-    const cy = camera.toScreenY(this.y - RELOAD_GAP - RELOAD_RADIUS);
+    const half = (MARKER_WIDTH / 2) * camera.scale;
+    const y0 = camera.toScreenY(top);
+    const y1 = camera.toScreenY(top + MARKER_HEIGHT);
+    Draw.triangle(cx - half, y0, cx + half, y0, cx, y1, this.color);
+  }
+
+  /**
+   * @param {import("./camera.js").Camera2D} camera
+   * @param {number} bottom world y the indicator sits above
+   */
+  renderReload(camera, bottom) {
+    const cx = camera.toScreenX(this.x + this.w / 2);
+    const cy = camera.toScreenY(bottom - RELOAD_GAP - RELOAD_RADIUS);
     const radius = Math.max(2, RELOAD_RADIUS * camera.scale);
     const progress = Math.min(1, this.reloadTime / RELOAD_TIME);
     const segments = Math.ceil(progress * RELOAD_SEGMENTS);

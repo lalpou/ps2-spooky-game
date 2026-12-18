@@ -1,0 +1,135 @@
+import { Label } from "./ui/label.js";
+
+import { drawFrame } from "./sprite.js";
+
+const FRAME_SIZE = 16;
+const IDLE_FPS = 6;
+
+/**
+ * @typedef {{image: Image, frames: number, w: number, h: number}} Animation
+ * a sprite sheet of `frames` frames of w x h px laid out horizontally
+ * @typedef {{name: string, idle: Animation, run: Animation}} Character
+ */
+
+const sheet = (path, frames, w, h) => ({ image: new Image(path), frames, w, h });
+
+/** @type {Character[]} */
+export const CHARACTERS = [
+  {
+    name: "PENGUIN",
+    idle: sheet("assets/snowpack/Players/Penguin/PenguinIdleAnim.png", 4, 16, 16),
+    run: sheet("assets/snowpack/Players/Penguin/PenguinRunAnim.png", 4, 16, 18),
+  },
+  {
+    name: "SNOWMAN",
+    idle: sheet("assets/snowpack/Players/SnowMan/SnowManIdle.png", 4, 16, 16),
+    run: sheet("assets/snowpack/Players/SnowMan/SnowManRun.png", 4, 16, 18),
+  },
+];
+
+/** Stick has to be pushed this far sideways to move the selection. */
+const PICK_THRESHOLD = 0.5;
+const PORTRAIT_SCALE = 6;
+const TAG_GAP = 6;
+const OUTLINE_GAP = 6;
+const OUTLINE_SPACING = 4;
+const TEXT_COLOR = Color.new(255, 255, 255, 128);
+const HINT_COLOR = Color.new(140, 140, 140, 128);
+
+const title = new Label("CHOOSE YOUR CHARACTER", { scale: 1.5, color: TEXT_COLOR });
+const hint = new Label("LEFT/RIGHT PICK  X READY  O BACK", { color: HINT_COLOR });
+const nameLabels = CHARACTERS.map((c) => new Label(c.name, { color: TEXT_COLOR }));
+const tag = new Label("");
+
+function outline(x, y, w, h, color) {
+  Draw.line(x, y, x + w, y, color);
+  Draw.line(x + w, y, x + w, y + h, color);
+  Draw.line(x + w, y + h, x, y + h, color);
+  Draw.line(x, y + h, x, y, color);
+}
+
+/** Every player moves a cursor between the characters and locks in with X. */
+export class CharacterSelect {
+  /** @param {object[]} playerColors from Color.new, one per player */
+  constructor(playerColors) {
+    this.playerColors = playerColors;
+    this.reset();
+  }
+
+  reset() {
+    /** @type {number[]} index into CHARACTERS per player; players start spread over the characters */
+    this.choices = this.playerColors.map((_, i) => i % CHARACTERS.length);
+    this.ready = this.playerColors.map(() => false);
+    /** @type {number[]} last sideways direction per player, so holding the stick moves once */
+    this.lastDirection = this.playerColors.map(() => 0);
+    this.time = 0;
+  }
+
+  /** @returns {Character[]} the character each player picked */
+  get picks() {
+    return this.choices.map((i) => CHARACTERS[i]);
+  }
+
+  /**
+   * @param {number} dt seconds
+   * @param {import("./controller.js").Controller[]} controllers one per player
+   * @returns {"start" | "back" | null} "start" once everyone is ready, "back" when player 1 backs out
+   */
+  update(dt, controllers) {
+    this.time += dt;
+    for (let i = 0; i < controllers.length; i++) {
+      const pad = controllers[i].pad;
+      const moveX = controllers[i].getMoveX();
+      const direction = moveX > PICK_THRESHOLD ? 1 : moveX < -PICK_THRESHOLD ? -1 : 0;
+      const moved = direction !== 0 && direction !== this.lastDirection[i];
+      this.lastDirection[i] = direction;
+
+      if (this.ready[i]) {
+        if (pad.justPressed(Pads.CIRCLE)) this.ready[i] = false;
+        continue;
+      }
+      if (moved) {
+        const count = CHARACTERS.length;
+        this.choices[i] = (this.choices[i] + direction + count) % count;
+      }
+      if (pad.justPressed(Pads.CROSS)) this.ready[i] = true;
+      else if (i === 0 && pad.justPressed(Pads.CIRCLE)) return "back";
+    }
+    return this.ready.every(Boolean) ? "start" : null;
+  }
+
+  render() {
+    const { width, height } = Screen.getMode();
+    const size = FRAME_SIZE * PORTRAIT_SCALE;
+    const top = height / 2 - size / 2 - 30;
+
+    title.render((width - title.size.width) / 2, 50);
+
+    CHARACTERS.forEach((character, c) => {
+      const cx = (width * (c + 1)) / (CHARACTERS.length + 1);
+      const x = Math.round(cx - size / 2);
+      const frame = Math.floor(this.time * IDLE_FPS) % character.idle.frames;
+      drawFrame(character.idle, frame, x, top, size, size);
+
+      const name = nameLabels[c];
+      name.render(cx - name.size.width / 2, top + size + 12);
+
+      let tagY = top + size + 12 + name.size.height + TAG_GAP;
+      let outlines = 0;
+      this.choices.forEach((choice, p) => {
+        if (choice !== c) return;
+        const color = this.playerColors[p];
+        tag.text = this.ready[p] ? `P${p + 1} READY` : `P${p + 1}`;
+        tag.render(cx - tag.size.width / 2, tagY, color);
+        tagY += tag.size.height + TAG_GAP;
+        if (this.ready[p]) {
+          const gap = OUTLINE_GAP + outlines * OUTLINE_SPACING;
+          outline(x - gap, top - gap, size + gap * 2, size + gap * 2, color);
+          outlines++;
+        }
+      });
+    });
+
+    hint.render((width - hint.size.width) / 2, height - 50);
+  }
+}
