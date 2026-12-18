@@ -32,7 +32,7 @@ let music = null;
 let score = 0;
 
 // Set to false to rule out music streaming when testing on real hardware.
-const MUSIC_ENABLED = true;
+const MUSIC_ENABLED = false;
 
 /**
  * Played back to back in a shuffled order that reshuffles after every song has played.
