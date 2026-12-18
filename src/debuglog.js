@@ -19,11 +19,25 @@ const startTime = Date.now();
 let frame = 0;
 let traceLeft = 0;
 let heartbeatLeft = 0;
+/**
+ * False once debug.log can't be opened for writing, which is the case on a disc.
+ * Trying again on every line would hit the read-only disc several times a frame.
+ */
+let writable = true;
+
+/** @returns {boolean} true while lines are actually being written */
+export function isLogging() {
+  return LOG_ENABLED && writable;
+}
 
 /** @param {string} message @param {string} [mode] */
 function write(message, mode = "a") {
+  if (!writable) return;
   const file = std.open(LOG_FILE, mode);
-  if (!file) return;
+  if (!file) {
+    writable = false;
+    return;
+  }
   file.puts(`${frame} ${Date.now() - startTime}ms ${message}\n`);
   file.close();
 }
