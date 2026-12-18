@@ -62,13 +62,18 @@ export function trace(message) {
   if (LOG_ENABLED && traceLeft > 0) write(message);
 }
 
-/** Logs the change and traces the frames that follow it. @param {number} from @param {number} to */
-export function logScreenChange(from, to) {
+/** Logs a change, with memory use, and traces the frames that follow it. @param {string} message */
+export function logChange(message) {
   if (!LOG_ENABLED) return;
   traceLeft = TRACE_FRAMES + 1;
   heartbeatLeft = HEARTBEAT_FRAMES;
-  log(`screen ${from} -> ${to}`);
+  log(message);
   logMemory();
+}
+
+/** @param {number} from @param {number} to */
+export function logScreenChange(from, to) {
+  logChange(`screen ${from} -> ${to}`);
 }
 
 /** Call once at the start of every frame. */

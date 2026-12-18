@@ -1,7 +1,7 @@
 import { Label } from "./ui/label.js";
 
 import { drawFrame } from "./sprite.js";
-import { trace } from "./debuglog.js";
+import { trace, logChange } from "./debuglog.js";
 
 const FRAME_SIZE = 16;
 const IDLE_FPS = 6;
@@ -52,6 +52,13 @@ const TAG_GAP = 6;
 const OUTLINE_GAP = 6;
 const OUTLINE_SPACING = 4;
 const TEXT_COLOR = Color.new(255, 255, 255, 128);
+/**
+ * Debugging the hardware freeze: the screen starts empty and adds one part every
+ * STAGE_FRAMES frames, so debug.log shows which part's drawing hangs the console.
+ */
+const STAGED_DRAWING = true;
+const STAGE_FRAMES = 60;
+const STAGES = ["nothing", "title", "hint", "names and tags", "sprites"];
 const HINT_COLOR = Color.new(140, 140, 140, 128);
 
 const title = new Label("CHOOSE YOUR CHARACTER", { scale: 1.5, color: TEXT_COLOR });
@@ -81,6 +88,7 @@ export class CharacterSelect {
     /** @type {number[]} last sideways direction per player, so holding the stick moves once */
     this.lastDirection = this.playerColors.map(() => 0);
     this.time = 0;
+    this.frames = 0;
   }
 
   /** @returns {Character[]} the character each player picked */
@@ -145,20 +153,37 @@ export class CharacterSelect {
     });
   }
 
+  /** @returns {number} how many of STAGES are drawn this frame */
+  stage() {
+    if (!STAGED_DRAWING) return STAGES.length;
+    const stage = Math.min(STAGES.length - 1, Math.floor(this.frames / STAGE_FRAMES));
+    if (this.frames % STAGE_FRAMES === 0 && this.frames <= STAGE_FRAMES * (STAGES.length - 1))
+      logChange(`character select: stage ${stage}, drawing up to ${STAGES[stage]}`);
+    this.frames++;
+    return stage;
+  }
+
   render() {
     const { width, height } = Screen.getMode();
     const size = FRAME_SIZE * PORTRAIT_SCALE;
     const top = height / 2 - size / 2 - 30;
+    const stage = this.stage();
+    const drawn = (part) => STAGES.indexOf(part) <= stage;
 
-    trace("character select: render title");
-    title.render((width - title.size.width) / 2, 50);
+    if (drawn("title")) {
+      trace("character select: render title");
+      title.render((width - title.size.width) / 2, 50);
+    }
 
     CHARACTERS.forEach((character, c) => {
       const cx = (width * (c + 1)) / (CHARACTERS.length + 1);
       const x = Math.round(cx - size / 2);
       const frame = Math.floor(this.time * IDLE_FPS) % character.idle.frames;
-      trace(`character select: sprite ${character.name} frame ${frame} at ${x},${top} size ${size}`);
-      drawFrame(character.idle, frame, x, top, size, size);
+      if (drawn("sprites")) {
+        trace(`character select: sprite ${character.name} frame ${frame} at ${x},${top} size ${size}`);
+        drawFrame(character.idle, frame, x, top, size, size);
+      }
+      if (!drawn("names and tags")) return;
 
       const name = nameLabels[c];
       trace(`character select: name ${character.name}`);
@@ -182,7 +207,9 @@ export class CharacterSelect {
       });
     });
 
-    trace("character select: render hint");
-    hint.render((width - hint.size.width) / 2, height - 50);
+    if (drawn("hint")) {
+      trace("character select: render hint");
+      hint.render((width - hint.size.width) / 2, height - 50);
+    }
   }
 }
