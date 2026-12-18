@@ -43,13 +43,7 @@ const MUSIC_ENABLED = false;
  * streams 4 KB at a time and audsrv refuses that for formats whose ring buffer is under
  * 8 KB, such as 22050 Hz mono, which then play silence.
  */
-const SOUNDTRACK = [
-  "assets/music/all-i-want-for-christmas.wav",
-  "assets/music/feliz-navidad.wav",
-  "assets/music/merry-little-christmas.wav",
-  "assets/music/let-it-snow.wav",
-  "assets/music/the-christmas-song.wav",
-];
+const SOUNDTRACK = ["assets/music/all-i-want-for-christmas.wav"];
 /** @type {string[]} songs still to come before the soundtrack is shuffled again */
 let playlist = [];
 let songPath = null;
