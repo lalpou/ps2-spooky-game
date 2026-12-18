@@ -16,8 +16,8 @@ Then open http://localhost:8080/. Set `PORT=9000` in front of the command to use
 
 Pick a tile in the palette on the left and paint on the grid. The map has two layers:
 
-- **Main**: the level itself (ground, platforms, hazards, pickups).
-- **Back**: scenery drawn behind it.
+- **Main**: the level itself. Every tile here is solid in the game.
+- **Back**: scenery drawn behind it, with no collision.
 
 The layer you aren't editing is dimmed. Turn that off with "Dim other layer".
 
@@ -62,8 +62,8 @@ Maps are saved as `assets/maps/<name>.json`:
 
 - `layers.<name>[y][x]` is a row-major grid of numbers: `0` is empty and `n` is `palette[n - 1]`.
 - Rows run top to bottom, and cell `(x, y)` covers pixels `x * tileSize` to `(x + 1) * tileSize`.
-- Palette entries are frame names in `spritesheet.json`. Each frame there has its position on `spritesheet.png` (`x`, `y`, `w`, `h`) and a `category` (`terrain`, `platforms`, `hazards` and so on). The game can use the category to decide what is solid.
+- Palette entries are frame names in `spritesheet.json`. Each frame there has its position on `spritesheet.png` (`x`, `y`, `w`, `h`) and a `category` (`terrain`, `platforms`, `hazards` and so on).
 - `spawns` holds cell positions, or `null` when a start isn't placed. The game starts each player at the top-left of their cell, and unplaced starts default to the bottom-left of the level.
-- In the game (`src/level.js`), main-layer tiles in the `terrain` and `platforms` categories are solid. Everything else, and the whole back layer, is scenery.
+- In the game (`src/level.js`), every main-layer tile is solid and the back layer has no collision.
 
 In the game, a map can be loaded with `JSON.parse(std.loadFile("assets/maps/level1.json"))`.

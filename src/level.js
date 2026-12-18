@@ -3,10 +3,8 @@
 
 /** Keeps edges that exactly touch a tile from counting as overlapping it. */
 const EPSILON = 0.0001;
-/** Drawn back to front. */
+/** Drawn back to front. Every tile on "main" is solid; "back" is scenery without collision. */
 const LAYERS = ["back", "main"];
-/** Main-layer tiles in these sprite sheet categories are solid; everything else is scenery. */
-const SOLID_CATEGORIES = new Set(["terrain", "platforms"]);
 /** Start markers from the editor, in player order. */
 const SPAWN_IDS = ["player1", "player2"];
 /** Same sky colour as the map editor. */
@@ -48,8 +46,7 @@ export class Level {
     const main = data.layers.main ?? [];
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
-        const frame = this.frames[main[y]?.[x] ?? 0];
-        if (frame && SOLID_CATEGORIES.has(frame.category)) this.solid[y * width + x] = 1;
+        if (this.frames[main[y]?.[x] ?? 0]) this.solid[y * width + x] = 1;
       }
     }
 
