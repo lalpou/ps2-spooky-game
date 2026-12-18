@@ -2,8 +2,10 @@ import { Camera2D } from "./camera.js";
 import { Level } from "./level.js";
 import { Player } from "./player.js";
 
-/** Tiles are drawn this many pixels square, and the level is as many tiles as fit the screen. */
+/** Tiles are this many pixels square at zoom 1, and the level is as many tiles as fit the screen. */
 const TILE_SIZE = 16;
+/** Closest the camera zooms in on the players; fully zoomed out it shows the whole level. */
+const MAX_ZOOM = 2;
 const CAMERA_PADDING = 3;
 const PLAYER_COLORS = [Color.new(220, 60, 60, 128), Color.new(60, 120, 230, 128)];
 // A frame hitch (loading, the first frame) would otherwise move players
@@ -33,7 +35,7 @@ export class World {
   /** @param {import("./controller.js").Controller[]} controllers one per player */
   constructor(controllers) {
     this.controllers = controllers;
-    this.camera = new Camera2D(TILE_SIZE, CAMERA_PADDING);
+    this.camera = new Camera2D(TILE_SIZE * MAX_ZOOM, CAMERA_PADDING);
     const { width, height } = Screen.getMode();
     this.levelWidth = Math.floor(width / TILE_SIZE);
     this.levelHeight = Math.floor(height / TILE_SIZE);

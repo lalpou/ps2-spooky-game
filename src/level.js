@@ -83,8 +83,8 @@ export class Level {
     const area = camera.visibleArea();
     const x0 = Math.max(0, Math.floor(area.x0));
     const y0 = Math.max(0, Math.floor(area.y0));
-    const x1 = Math.min(this.width - 1, Math.floor(area.x1));
-    const y1 = Math.min(this.height - 1, Math.floor(area.y1));
+    const x1 = Math.min(this.width - 1, Math.ceil(area.x1) - 1);
+    const y1 = Math.min(this.height - 1, Math.ceil(area.y1) - 1);
     for (let y = y0; y <= y1; y++) {
       for (let x = x0; x <= x1; x++) {
         if (!this.isSolid(x, y)) continue;
