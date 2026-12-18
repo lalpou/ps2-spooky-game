@@ -1,0 +1,78 @@
+const TILE_COLOR = Color.new(110, 110, 130, 128);
+const BLOCK_COUNT = 40;
+const MAX_BLOCK_WIDTH = 4;
+const MAX_BLOCK_HEIGHT = 2;
+/** Cells kept free of random blocks around the spawn points, in the bottom-left corner. */
+const SPAWN_CLEARANCE = { width: 8, height: 4 };
+
+const randomInt = (min, max) => min + Math.floor(Math.random() * (max - min + 1));
+
+/**
+ * Test level: a solid border with random rectangular blocks inside.
+ * Cells are 1x1 world units, y grows downwards.
+ */
+export class Level {
+  /**
+   * @param {number} width in cells
+   * @param {number} height in cells
+   */
+  constructor(width, height) {
+    this.width = width;
+    this.height = height;
+    /** @type {Uint8Array} 1 = solid, row-major */
+    this.tiles = new Uint8Array(width * height);
+    /** @type {{x: number, y: number}[]} top-left of the cell each player starts in */
+    this.spawns = [
+      { x: 2, y: height - 2 },
+      { x: 4, y: height - 2 },
+    ];
+
+    for (let x = 0; x < width; x++) {
+      this.setSolid(x, 0);
+      this.setSolid(x, height - 1);
+    }
+    for (let y = 0; y < height; y++) {
+      this.setSolid(0, y);
+      this.setSolid(width - 1, y);
+    }
+
+    for (let i = 0; i < BLOCK_COUNT; i++) {
+      const w = randomInt(1, MAX_BLOCK_WIDTH);
+      const h = randomInt(1, MAX_BLOCK_HEIGHT);
+      const bx = randomInt(1, width - 1 - w);
+      const by = randomInt(3, height - 1 - h);
+      const nearSpawn =
+        bx < SPAWN_CLEARANCE.width && by + h > height - 1 - SPAWN_CLEARANCE.height;
+      if (nearSpawn) continue;
+      for (let y = by; y < by + h; y++) {
+        for (let x = bx; x < bx + w; x++) this.setSolid(x, y);
+      }
+    }
+  }
+
+  setSolid(x, y) {
+    this.tiles[y * this.width + x] = 1;
+  }
+
+  /** Cells outside the level count as solid, so nothing can leave it. */
+  isSolid(x, y) {
+    if (x < 0 || y < 0 || x >= this.width || y >= this.height) return true;
+    return this.tiles[y * this.width + x] === 1;
+  }
+
+  /** @param {import("./camera.js").Camera2D} camera */
+  render(camera) {
+    const area = camera.visibleArea();
+    const x0 = Math.max(0, Math.floor(area.x0));
+    const y0 = Math.max(0, Math.floor(area.y0));
+    const x1 = Math.min(this.width - 1, Math.floor(area.x1));
+    const y1 = Math.min(this.height - 1, Math.floor(area.y1));
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        if (!this.isSolid(x, y)) continue;
+        const r = camera.toScreenRect(x, y, 1, 1);
+        Draw.rect(r.x, r.y, r.w, r.h, TILE_COLOR);
+      }
+    }
+  }
+}

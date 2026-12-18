@@ -17,6 +17,15 @@ export class Controller {
     return { x, y };
   }
 
+  /** @returns {number} -1 (left) to 1 (right), from the D-pad or the left stick */
+  getMoveX() {
+    if (this.pad.pressed(Pads.LEFT)) return -1;
+    if (this.pad.pressed(Pads.RIGHT)) return 1;
+    const x = this.pad.lx / 128;
+    if (Math.abs(x) < this.deadzone) return 0;
+    return Math.max(-1, Math.min(1, x));
+  }
+
   update() {
     this.pad.update();
   }

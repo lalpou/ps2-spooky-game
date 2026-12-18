@@ -2,8 +2,6 @@ import { Controller } from "./src/controller.js";
 import { GameState } from "./src/gamestate.js";
 import { World } from "./src/world.js";
 import { Menu } from "./src/ui/menu.js";
-import { Gui } from "./src/ui/gui.js";
-import { Picture } from "./src/ui/picture.js";
 import { Label } from "./src/ui/label.js";
 import { Composition } from "./src/ui/composition.js";
 import { Grid } from "./src/ui/grid.js";
@@ -16,10 +14,10 @@ Screen.setParam(Screen.DEPTH_TEST_ENABLE, false);
 Sound.setVolume(80);
 
 const gamestate = new GameState(0);
-const world = new World();
 let lastState = null;
-const controllerOne = new Controller(0, 0.25);
-const controllerTwo = new Controller(1, 0.25);
+const controllers = [new Controller(0, 0.25), new Controller(1, 0.25)];
+const controllerOne = controllers[0];
+const world = new World(controllers);
 let music = null;
 let score = 0;
 
@@ -51,34 +49,6 @@ menu.setPos({
   x: margin,
   y: canvas.height - menu.size.height - margin,
 });
-
-const menuEnemy = new Picture("assets/enemy-south.png", 10, Picture.CENTER);
-menuEnemy.setPos({
-  x: canvas.width / 2 + 100,
-  y: canvas.height / 2 + 100,
-});
-
-// Title above a Retry/Quit menu, centered as one block.
-function buildEndScreen(title, color) {
-  const menu = new Menu(0, 0, 10);
-  menu.addOption("Retry", () => {
-    gamestate.setState(1);
-  });
-  menu.addOption("Save & Quit", () => {
-    gamestate.setState(3);
-  });
-
-  const screen = new Composition(0, 0, Composition.VERTICAL, 30);
-  screen.addItems(new Label(title, { scale: 2, color }), menu);
-  screen.setPos({
-    x: (canvas.width - screen.size.width) / 2,
-    y: (canvas.height - screen.size.height) / 2,
-  });
-  return { menu, screen };
-}
-
-const monsterWins = buildEndScreen("MONSTER WINS", Color.new(255, 0, 0, 128));
-const playerWins = buildEndScreen("PLAYER WINS", Color.new(0, 255, 0, 128));
 
 const letters = new Grid(0, 0, 7);
 for (let code = 65; code <= 90; code++) {
@@ -131,31 +101,26 @@ function buildScoreboard() {
   return board;
 }
 
-const gui = new Gui(margin, margin);
-gui.spread(canvas.width - margin * 2);
-gui.addField("score", (score) => `Score: ${score}`, 0);
-gui.addField("lives", (lives) => "O".repeat(Math.max(0, lives)), 3);
+const GAME_BACKGROUND = Color.new(20, 20, 35, 128);
 
-// Ability status along the bottom of each half of the split screen:
-// the name when ready, otherwise whole seconds until it can be used again.
-const abilityText = (button) => (ability) =>
-  ability.ready
-    ? `${button} ${ability.definition.name}`
-    : `${button} ${Math.ceil(ability.timeLeft)}s`;
+// Shows each pad's raw state during play, to debug controller setups.
+const SHOW_INPUT_READOUT = true;
+const inputLabels = controllers.map(
+  (_, i) => new Label("", { color: Color.new(255, 255, 255, 128) }),
+);
 
-function abilityGui(halfX, character) {
-  const abilities = new Gui(halfX + margin, 0);
-  abilities.spread(canvas.width / 2 - margin * 2);
-  abilities.addField("cross", abilityText("X"), character.abilities.cross);
-  abilities.addField("circle", abilityText("O"), character.abilities.circle);
-  abilities.setPos({
-    x: halfX + margin,
-    y: canvas.height - abilities.size.height - margin,
+function renderInputReadout() {
+  controllers.forEach((controller, i) => {
+    const { pad } = controller;
+    const label = inputLabels[i];
+    const active = Pads.isActive(i) ? "ON " : "OFF";
+    const btns = ("0000" + pad.btns.toString(16).toUpperCase()).slice(-4);
+    const cross = pad.pressed(Pads.CROSS) ? "X" : "-";
+    const grounded = world.players[i].grounded ? "GND" : "AIR";
+    label.text = `P${i + 1} ${active} ${btns} LX${pad.lx} ${cross} ${grounded}`;
+    label.render(margin, margin + i * (label.size.height + 4));
   });
-  return abilities;
 }
-const playerAbilities = abilityGui(0, world.player);
-const monsterAbilities = abilityGui(canvas.width / 2, world.monster);
 const frameTimer = Timer.new();
 let t = Timer.getTime(frameTimer);
 
@@ -164,21 +129,19 @@ while (true) {
 }
 
 function main_loop() {
-  controllerOne.update();
-  controllerTwo.update();
+  for (const controller of controllers) controller.update();
   const now = Timer.getTime(frameTimer);
   const dt = (now - t) / 1000000;
   t = now;
 
-  Screen.clear();
   const state = gamestate.getState();
+  Screen.clear(state === 1 ? GAME_BACKGROUND : undefined);
   const gameStateChanged = state !== lastState;
   lastState = state;
   switch (state) {
     case 0:
       if (gameStateChanged) playMusic("assets/halloween-start-music.wav");
       //menu
-      menuEnemy.render();
       menu.update(controllerOne.pad);
       menu.render();
       break;
@@ -187,21 +150,11 @@ function main_loop() {
         playMusic("assets/halloween-maze-song.wav");
         world.reset();
         score = 0;
-        gui.update({ score });
       }
-      world.update(dt, controllerOne, controllerTwo);
-      playerAbilities.update(world.player.abilities);
-      monsterAbilities.update(world.monster.abilities);
+      world.update(dt);
       world.render();
-      gui.render();
-      playerAbilities.render();
-      monsterAbilities.render();
-      if (world.isPlayerDead()) gamestate.setState(2);
-      else if (world.hasReachedExit()) gamestate.setState(5);
-      break;
-    case 2:
-      monsterWins.menu.update(controllerOne.pad);
-      monsterWins.screen.render();
+      if (SHOW_INPUT_READOUT) renderInputReadout();
+      if (controllerOne.pad.justPressed(Pads.START)) gamestate.setState(0);
       break;
     case 3: {
       const pad = controllerOne.pad;
@@ -221,10 +174,6 @@ function main_loop() {
       if (gameStateChanged) scoreboard = buildScoreboard();
       if (controllerOne.pad.justPressed(Pads.CIRCLE)) gamestate.setState(0);
       scoreboard.render();
-      break;
-    case 5:
-      playerWins.menu.update(controllerOne.pad);
-      playerWins.screen.render();
       break;
   }
 

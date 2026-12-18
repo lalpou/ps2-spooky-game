@@ -1,215 +1,43 @@
 import { Camera2D } from "./camera.js";
-import { Maze } from "./maze.js";
-import { Monster } from "./monster.js";
+import { Level } from "./level.js";
 import { Player } from "./player.js";
 
-const SPRINT_MULTIPLIER = 1.75;
-const DIVIDER_WIDTH = 4;
-const DIVIDER_COLOR = Color.new(0, 0, 0, 128);
-
-// The floor is drawn with Image.draw rather than TileMap. TileMap DMAs its
-// sprite buffer to VU1 straight from a JS-allocated ArrayBuffer without
-// flushing the EE data cache or guaranteeing 16-byte alignment. PCSX2 does
-// not emulate the data cache, so it works there, but on real hardware VU1
-// can read stale or shifted data. Image.draw copies into a flushed packet.
-const floorTile = new Image("assets/flooring.png");
-
-// Arrow on the monster's half, always pointing at the player, ARROW_DISTANCE px from the monster.
-const ARROW_DISTANCE = 60;
-const ARROW_LENGTH = 24;
-const ARROW_WIDTH = 16;
-const ARROW_COLOR = Color.new(255, 210, 0, 128);
-// Break wall looks this far ahead, in cells, for a wall tile to remove.
-const BREAK_REACH = 1;
-const FACING_DIRECTIONS = {
-  east: { x: 1, y: 0 },
-  west: { x: -1, y: 0 },
-  north: { x: 0, y: -1 },
-  south: { x: 0, y: 1 },
-};
-
-const calculatePlayerFacing = ({ x, y }) => {
-  if (Math.abs(x) > Math.abs(y)) {
-    if (x > 0) return "east";
-    return "west";
-  }
-
-  if (y < 0) return "north";
-
-  return "south";
-};
+const CAMERA_MAX_SCALE = 32;
+const CAMERA_PADDING = 3;
+const LEVEL_WIDTH = 48;
+const LEVEL_HEIGHT = 20;
+const PLAYER_COLORS = [Color.new(220, 60, 60, 128), Color.new(60, 120, 230, 128)];
+// A frame hitch (loading, the first frame) would otherwise move players
+// further than one cell in a step and let them pass through tiles.
+const MAX_DT = 1 / 30;
 
 export class World {
-  constructor() {
+  /** @param {import("./controller.js").Controller[]} controllers one per player */
+  constructor(controllers) {
+    this.controllers = controllers;
+    this.camera = new Camera2D(CAMERA_MAX_SCALE, CAMERA_PADDING);
     this.reset();
   }
 
   reset() {
-    this.maze = new Maze(50, 50);
-    const { width, height } = Screen.getMode();
-    const halfWidth = Math.floor(width / 2);
-    this.playerCamera = new Camera2D(180, {
-      x: 0,
-      y: 0,
-      w: halfWidth,
-      h: height,
+    this.level = new Level(LEVEL_WIDTH, LEVEL_HEIGHT);
+    this.players = this.controllers.map((_, i) => {
+      const spawn = this.level.spawns[i];
+      return new Player(spawn.x, spawn.y, PLAYER_COLORS[i]);
     });
-    this.monsterCamera = new Camera2D(130, {
-      x: halfWidth,
-      y: 0,
-      w: width - halfWidth,
-      h: height,
-    });
-    const start = this.maze.start;
-    const monsterStart = this.maze.monsterStart;
-    this.player = new Player(1, start.x + 0.5, start.y + 0.5);
-    this.monster = new Monster(monsterStart.x + 0.5, monsterStart.y + 0.5);
   }
 
-  // X and O use the character's abilities against the opponent; the stick moves it.
-  // Stunned characters can do neither.
-  handleInput(dt, controller, character, opponent) {
-    character.update(dt);
-    if (character.hasEffect("stunned")) return;
-
-    const pad = controller.pad;
-    if (pad.justPressed(Pads.CROSS))
-      character.abilities.cross.use(character, opponent, this);
-    if (pad.justPressed(Pads.CIRCLE))
-      character.abilities.circle.use(character, opponent, this);
-
-    let { x, y } = controller.getLeftStick();
-    if (character.hasEffect("confused")) {
-      x = -x;
-      y = -y;
-    }
-    if (x !== 0 || y !== 0) character.facing = calculatePlayerFacing({ x, y });
-
-    const sprint = character.hasEffect("sprinting") ? SPRINT_MULTIPLIER : 1;
-    const step = character.speed * sprint * dt;
-    const moved = this.maze.moveBox(
-      character,
-      x * step,
-      y * step,
-      character.getHitbox(),
+  update(dt) {
+    const step = Math.min(dt, MAX_DT);
+    this.players.forEach((player, i) =>
+      player.update(step, this.controllers[i], this.level),
     );
-    character.x = moved.x;
-    character.y = moved.y;
-  }
-
-  update(dt, playerController, monsterController) {
-    const { player, monster } = this;
-    this.handleInput(dt, playerController, player, monster);
-    this.handleInput(dt, monsterController, monster, player);
-    if (this.isMonsterHittingPlayer()) this.player.health -= 1;
-  }
-
-  /** @returns {boolean} true while the monster's hitbox overlaps the player's */
-  isPlayerDead() {
-    return this.player.health === 0;
-  }
-
-  isMonsterHittingPlayer() {
-    const { player, monster } = this;
-    const a = player.getHitbox();
-    const b = monster.getHitbox();
-    return (
-      Math.abs(player.x - monster.x) < (a.w + b.w) / 2 &&
-      Math.abs(player.y - monster.y) < (a.h + b.h) / 2
-    );
-  }
-
-  /**
-   * Break wall: removes the first wall tile within BREAK_REACH cells in the
-   * direction the character faces. Walls are thin lines through the middle of
-   * their tile, so this also finds the wall a character is pressed against.
-   * @returns {boolean} true if a wall was removed
-   */
-  breakWallInFront(character) {
-    const direction = FACING_DIRECTIONS[character.facing];
-    for (const distance of [0.5, BREAK_REACH]) {
-      const gx = Math.floor(character.x + direction.x * distance);
-      const gy = Math.floor(character.y + direction.y * distance);
-      if (this.maze.breakWall(gx, gy)) return true;
-    }
-    return false;
-  }
-
-  /** @returns {boolean} true once the player has walked out through the maze opening */
-  hasReachedExit() {
-    const { maze, player } = this;
-    return (
-      player.x < 0 ||
-      player.y < 0 ||
-      player.x >= maze.width ||
-      player.y >= maze.height
-    );
-  }
-
-  /**
-   * Tiles the viewport with one floor tile per cell, aligned to the world cells.
-   * The viewport's scissor clips the tiles that hang over its edges.
-   * @param {Camera2D} camera
-   */
-  renderFloor(camera) {
-    const { scale, viewport } = camera;
-    const relX = camera.toScreenX(0) - viewport.x;
-    const relY = camera.toScreenY(0) - viewport.y;
-    const startX = viewport.x + relX - Math.ceil(relX / scale) * scale;
-    const startY = viewport.y + relY - Math.ceil(relY / scale) * scale;
-    const endX = viewport.x + viewport.w;
-    const endY = viewport.y + viewport.h;
-    floorTile.width = scale;
-    floorTile.height = scale;
-    for (let y = startY; y < endY; y += scale) {
-      for (let x = startX; x < endX; x += scale) {
-        floorTile.draw(x, y);
-      }
-    }
   }
 
   render() {
-    this.playerCamera.follow(this.player);
-    this.monsterCamera.follow(this.monster);
-    for (const camera of [this.playerCamera, this.monsterCamera]) {
-      camera.apply();
-      this.renderFloor(camera);
-      this.maze.render(camera, [this.player, this.monster]);
-      this.player.renderOverlay(camera);
-      this.monster.renderOverlay(camera);
-    }
-    // Still clipped to the monster's half from the loop above.
-    this.renderArrow();
-    this.monsterCamera.release();
-    const { x, h } = this.monsterCamera.viewport;
-    Draw.rect(x - DIVIDER_WIDTH / 2, 0, DIVIDER_WIDTH, h, DIVIDER_COLOR);
-  }
+    this.camera.fit(this.players, this.level);
 
-  // A triangle circling the monster, its tip pointing at the player.
-  renderArrow() {
-    const { player, monster, monsterCamera } = this;
-    const angle = Math.atan2(player.y - monster.y, player.x - monster.x);
-    const dirX = Math.cos(angle);
-    const dirY = Math.sin(angle);
-    // The camera follows the monster, so it's at the center of its viewport.
-    const centerX = monsterCamera.viewport.x + monsterCamera.halfW;
-    const centerY = monsterCamera.viewport.y + monsterCamera.halfH;
-
-    const baseX = centerX + dirX * ARROW_DISTANCE;
-    const baseY = centerY + dirY * ARROW_DISTANCE;
-    const tipX = baseX + dirX * ARROW_LENGTH;
-    const tipY = baseY + dirY * ARROW_LENGTH;
-    // Perpendicular to the direction, for the two back corners.
-    const sideX = -dirY * (ARROW_WIDTH / 2);
-    const sideY = dirX * (ARROW_WIDTH / 2);
-    Draw.triangle(
-      tipX,
-      tipY,
-      baseX + sideX,
-      baseY + sideY,
-      baseX - sideX,
-      baseY - sideY,
-      ARROW_COLOR,
-    );
+    this.level.render(this.camera);
+    for (const player of this.players) player.render(this.camera);
   }
 }
