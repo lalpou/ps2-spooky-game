@@ -52,6 +52,11 @@ const titleLabels = TITLE_LINES.map((text) => new Label(text, { scale: TITLE_SCA
 
 const lerp = (a, b, t) => a + (b - a) * t;
 
+// Debugging the hardware freeze: it first appeared with this title screen, and these
+// are the two kinds of drawing it introduced. Set one to false to rule it out.
+const DRAW_CIRCLES = false;
+const MIRROR_CHARACTERS = true;
+
 /** The animated winter scene behind the main menu. */
 export class TitleScreen {
   constructor() {
@@ -107,7 +112,7 @@ export class TitleScreen {
     this.skyBands.forEach((color, i) => {
       Draw.rect(0, i * bandHeight, this.width, bandHeight, color);
     });
-    Draw.circle(MOON.x, MOON.y, MOON.radius, MOON.color, true);
+    if (DRAW_CIRCLES) Draw.circle(MOON.x, MOON.y, MOON.radius, MOON.color, true);
   }
 
   renderFlakes() {
@@ -138,7 +143,7 @@ export class TitleScreen {
       const frame = Math.floor(this.time * IDLE_FPS) % idle.frames;
       const x = this.characterX(i) - size / 2;
       // The sheets face left, so the character on the left is mirrored to face right.
-      drawFrame(idle, frame, Math.round(x), this.groundY - size, size, size, i === 0);
+      drawFrame(idle, frame, Math.round(x), this.groundY - size, size, size, MIRROR_CHARACTERS && i === 0);
     });
   }
 
@@ -148,6 +153,7 @@ export class TitleScreen {
 
   /** A snowball arcs from one character to the other, then splats; they take turns. */
   renderToss() {
+    if (!DRAW_CIRCLES) return;
     const toss = Math.floor(this.time / TOSS_INTERVAL);
     const elapsed = this.time - toss * TOSS_INTERVAL;
     const from = toss % 2;
