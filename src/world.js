@@ -2,7 +2,8 @@ import { Camera2D } from "./camera.js";
 import { Level } from "./level.js";
 import { Player } from "./player.js";
 import { Splash, Splat } from "./snowball.js";
-import { placeDummies } from "./dummy.js";
+import { renderHud } from "./hud.js";
+import { CHARACTERS } from "./characterselect.js";
 
 const MAP_PATHS = [
   "assets/maps/level1.json",
@@ -23,21 +24,25 @@ export const PLAYER_COLORS = [
 // A frame hitch (loading, the first frame) would otherwise move players
 // further than one cell in a step and let them pass through tiles.
 const MAX_DT = 1 / 30;
-const DUMMY_COUNT = 5;
-/** Cells kept free of dummies on either side of a spawn point. */
-const DUMMY_SPAWN_CLEARANCE = 4;
-// Outlines the hitboxes of players, dummies and snowballs with lines, drawn
+/**
+ * Practice opponent's controller: never pressed, so they stand at player 2's
+ * start and only move when gravity, ice or a fall moves them.
+ */
+const IDLE_CONTROLLER = {
+  pad: { pressed: () => false, justPressed: () => false },
+  getMoveX: () => 0,
+  isDownHeld: () => false,
+  getAim: () => null,
+  getMoveDirection: () => null,
+};
+// Outlines the hitboxes of players and snowballs with lines, drawn
 // separately from the filled boxes so a size mismatch between the two shows up,
 // and the outline of the level's solid tiles, with ice in its own colour.
-const SHOW_HITBOXES = true;
+const SHOW_HITBOXES = false;
 const HITBOX_COLOR = Color.new(0, 255, 0, 128);
 const LEVEL_HITBOX_COLOR = Color.new(255, 60, 60, 128);
 const ICE_HITBOX_COLOR = Color.new(0, 255, 255, 128);
 
-/** Round-win dots in the top-left corner, in screen pixels. */
-const SCORE_DOT = { margin: 14, radius: 5, gap: 16, rowGap: 16 };
-const SCORE_EMPTY_COLOR = Color.new(255, 255, 255, 128);
-const SCORE_OUTLINE_COLOR = Color.new(10, 10, 20, 128);
 
 /**
  * @template T
@@ -74,7 +79,7 @@ export class World {
     this.allControllers = controllers;
     /** @type {import("./controller.js").Controller[]} the pads of the players in this round */
     this.controllers = controllers;
-    /** Practice: one player against dummies instead of each other. */
+    /** Practice: one player against a player 2 without a controller. */
     this.practice = false;
     /** @type {import("./characterselect.js").Character[]} picked per player, used from the next reset */
     this.characters = [];
@@ -141,7 +146,7 @@ export class World {
   /**
    * Sets who plays; takes effect at the next reset.
    * @param {number} playerCount
-   * @param {boolean} practice dummies to hit instead of an opponent
+   * @param {boolean} practice against a player 2 without a controller
    */
   setMode(playerCount, practice) {
     this.controllers = this.allControllers.slice(0, playerCount);
@@ -149,42 +154,35 @@ export class World {
   }
 
   reset() {
-    this.players = this.controllers.map((_, i) => {
+    // Practice adds a player 2 as the character player 1 didn't pick.
+    const count = this.practice ? 2 : this.controllers.length;
+    this.players = Array.from({ length: count }, (_, i) => {
       const spawn = this.level.spawns[i];
       const player = new Player(spawn.x, spawn.y, PLAYER_COLORS[i]);
-      player.character = this.characters[i] ?? null;
+      player.character =
+        this.practice && i === 1 ? this.otherCharacter() : (this.characters[i] ?? null);
       return player;
     });
     /** @type {import("./snowball.js").Snowball[]} */
     this.snowballs = [];
     /** @type {Splat[]} */
     this.splats = [];
-    /** @type {import("./dummy.js").Dummy[]} */
-    this.dummies = this.practice
-      ? placeDummies(this.level, DUMMY_COUNT, DUMMY_SPAWN_CLEARANCE)
-      : [];
   }
 
   update(dt) {
     const step = Math.min(dt, MAX_DT);
     const thrown = [];
     this.players.forEach((player, i) => {
-      const snowball = player.update(step, this.controllers[i], this.level);
+      const snowball = player.update(step, this.controllers[i] ?? IDLE_CONTROLLER, this.level);
       if (snowball) thrown.push(snowball);
     });
-    for (const dummy of this.dummies) dummy.update(step);
-    const targets = [...this.players, ...this.dummies];
     for (const snowball of this.snowballs) {
-      snowball.update(step, this.level, targets);
+      snowball.update(step, this.level, this.players);
       if (!snowball.alive) {
         this.splats.push(new Splat(snowball));
         if (snowball.hitTarget) this.splats.push(new Splash(snowball));
       }
     }
-    for (const dummy of this.dummies) {
-      if (!dummy.alive) this.splats.push(new Splat(dummy));
-    }
-    this.dummies = this.dummies.filter((dummy) => dummy.alive);
     // Snowballs start moving the frame after they are thrown, so even a point-blank
     // throw is drawn at least once before it can hit.
     this.snowballs = this.snowballs
@@ -196,30 +194,17 @@ export class World {
 
   /**
    * @returns {number | null} null while the round is on. Otherwise the index of
-   * the last player standing, or -1 if nobody is. In practice player 1 wins once
-   * every dummy is down, and loses (-1) by knocking themselves out.
+   * the last player standing, or -1 if nobody is. In practice player 1 wins by
+   * knocking out player 2, and loses (-1) by knocking themselves out.
    */
   getWinner() {
     if (this.practice) {
       if (!this.players[0].alive) return -1;
-      return this.dummies.length === 0 ? 0 : null;
+      return this.players[1].alive ? null : 0;
     }
     const alive = this.players.filter((player) => player.alive);
     if (alive.length > 1) return null;
     return alive.length === 1 ? this.players.indexOf(alive[0]) : -1;
-  }
-
-  /** One row of dots per player: filled in their color for each round won, white otherwise. */
-  renderRoundWins() {
-    const { margin, radius, gap, rowGap } = SCORE_DOT;
-    this.roundWins.forEach((wins, player) => {
-      const y = margin + radius + player * rowGap;
-      for (let round = 0; round < ROUNDS_TO_WIN; round++) {
-        const x = margin + radius + round * gap;
-        Draw.circle(x, y, radius + 1, SCORE_OUTLINE_COLOR, true);
-        Draw.circle(x, y, radius, round < wins ? PLAYER_COLORS[player] : SCORE_EMPTY_COLOR, true);
-      }
-    });
   }
 
   render() {
@@ -228,16 +213,22 @@ export class World {
     this.camera.fit(onMap.length > 0 ? onMap : this.players, this.level);
 
     this.level.render(this.camera);
-    for (const dummy of this.dummies) dummy.render(this.camera);
     for (const player of this.players) player.render(this.camera);
     for (const snowball of this.snowballs) snowball.render(this.camera);
     for (const splat of this.splats) splat.render(this.camera);
-    if (!this.practice) this.renderRoundWins();
     if (SHOW_HITBOXES) {
       this.level.renderHitboxes(this.camera, LEVEL_HITBOX_COLOR, ICE_HITBOX_COLOR);
-      for (const box of [...this.players, ...this.dummies, ...this.snowballs]) {
+      for (const box of [...this.players, ...this.snowballs]) {
         outlineHitbox(this.camera, box);
       }
     }
+    // Last, so it stays on top of the level and the players.
+    renderHud(this.players, this.players.map((_, i) => this.roundWins[i] ?? 0));
+  }
+
+  /** @returns {import("./characterselect.js").Character | null} the character player 1 didn't pick */
+  otherCharacter() {
+    const picked = this.characters[0];
+    return CHARACTERS.find((character) => character !== picked) ?? null;
   }
 }

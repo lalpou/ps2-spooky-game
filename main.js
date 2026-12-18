@@ -20,7 +20,7 @@ let lastState = null;
 const controllers = [new Controller(0, 0.25), new Controller(1, 0.25)];
 const controllerOne = controllers[0];
 const world = new World(controllers);
-/** Players in the next round: 1 practises against dummies, 2 play each other. */
+/** Players in the next round: 1 practises against a player 2 without a controller, 2 play each other. */
 let playerCount = 2;
 let characterSelect = null;
 
@@ -247,7 +247,7 @@ function main_loop() {
       if (gameStateChanged) {
         if (world.practice) {
           const cleared = world.getWinner() === 0;
-          endScreen = buildEndScreen(cleared ? "ALL DUMMIES DOWN!" : "KNOCKED OUT!");
+          endScreen = buildEndScreen(cleared ? "PLAYER 2 DOWN!" : "KNOCKED OUT!");
         } else {
           const winner = world.getMatchWinner();
           endScreen = buildEndScreen(`PLAYER ${winner + 1} WINS`, world.roundWins.join(" - "));

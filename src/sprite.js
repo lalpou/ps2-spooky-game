@@ -30,3 +30,29 @@ export function drawFrame(animation, frame, x, y, width, height, mirrored = fals
   image.draw(x, y);
   if (tint !== NEUTRAL_TINT) image.color = NEUTRAL_TINT;
 }
+
+/**
+ * Draws part of one frame of a horizontal sprite sheet, e.g. a character's head.
+ * @param {import("./characterselect.js").Animation} animation
+ * @param {number} frame
+ * @param {{x: number, y: number, w: number, h: number}} crop sprite pixels within the frame
+ * @param {number} x screen left edge
+ * @param {number} y screen top edge
+ * @param {number} width drawn size in pixels
+ * @param {number} height drawn size in pixels
+ * @param {boolean} [mirrored] flipped horizontally; the crop is taken from the unflipped frame
+ * @param {number} [tint] as for drawFrame
+ */
+export function drawFramePart(animation, frame, crop, x, y, width, height, mirrored = false, tint = NEUTRAL_TINT) {
+  const { image, w } = animation;
+  const left = frame * w + crop.x;
+  image.startx = mirrored ? left + crop.w : left;
+  image.endx = mirrored ? left : left + crop.w;
+  image.starty = crop.y;
+  image.endy = crop.y + crop.h;
+  image.width = width;
+  image.height = height;
+  image.color = tint;
+  image.draw(x, y);
+  if (tint !== NEUTRAL_TINT) image.color = NEUTRAL_TINT;
+}
