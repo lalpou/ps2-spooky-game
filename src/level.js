@@ -62,7 +62,9 @@ export class Level {
 
   /** Cells outside the level count as solid, so nothing can leave it. */
   isSolid(x, y) {
-    if (x < 0 || y < 0 || x >= this.width || y >= this.height) return true;
+    // The sides and top are walls, but the bottom is open: a gap in the floor is a pit.
+    if (x < 0 || y < 0 || x >= this.width) return true;
+    if (y >= this.height) return false;
     return this.solid[y * this.width + x] === 1;
   }
 

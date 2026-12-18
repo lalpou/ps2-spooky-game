@@ -41,7 +41,7 @@ export class Snowball {
     this.vy = Math.min(this.vy + GRAVITY * dt, MAX_FALL_SPEED);
     this.x += this.vx * dt;
     this.y += this.vy * dt;
-    if (level.overlapsSolid(this.x, this.y, this.w, this.h)) {
+    if (this.y >= level.height || level.overlapsSolid(this.x, this.y, this.w, this.h)) {
       this.alive = false;
       return;
     }

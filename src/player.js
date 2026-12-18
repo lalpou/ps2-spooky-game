@@ -226,6 +226,7 @@ export class Player {
 
     this.moveX(this.vx * dt, level);
     this.moveY(this.vy * dt, level);
+    if (this.fellOut(level)) this.health = 0;
 
     const running = this.grounded && Math.abs(this.vx) > RUN_ANIMATION_SPEED;
     if (running !== this.running) this.animationTime = 0;
@@ -303,6 +304,15 @@ export class Player {
   /** @returns {{x: number, y: number}} where snowballs leave from, in cells */
   throwOrigin() {
     return { x: this.x + this.w / 2, y: this.y + this.h * THROW_HEIGHT };
+  }
+
+  /**
+   * Fully below the bottom of the map, which knocks the player out whatever
+   * their health or invulnerability.
+   * @param {import("./level.js").Level} level
+   */
+  fellOut(level) {
+    return this.y >= level.height;
   }
 
   /**

@@ -217,7 +217,9 @@ export class World {
   }
 
   render() {
-    this.camera.fit(this.players, this.level);
+    // Someone who fell out keeps falling; following them would pull the camera off the map.
+    const onMap = this.players.filter((player) => !player.fellOut(this.level));
+    this.camera.fit(onMap.length > 0 ? onMap : this.players, this.level);
 
     this.level.render(this.camera);
     for (const dummy of this.dummies) dummy.render(this.camera);
