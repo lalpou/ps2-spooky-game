@@ -3,12 +3,23 @@ import { drawFrame } from "./sprite.js";
 import { drawStatus } from "./status.js";
 
 // Units are cells and seconds, y grows downwards.
-const GRAVITY = 45;
-const MAX_FALL_SPEED = 18;
+// Movement feel: everything that decides how snappy running and jumping are.
+
+/** Gravity while rising; jump speeds are worked out from it, so heights stay put. */
+const RISE_GRAVITY = 70;
+/** Heavier gravity on the way down, so jumps leave and land quickly. */
+const FALL_GRAVITY = RISE_GRAVITY * 1.5;
+// Stays under a cell per step at the slowest step, so falls can't pass through tiles.
+const MAX_FALL_SPEED = 22;
 const RUN_SPEED = 7;
 const CROUCH_SPEED = 3.5;
-const GROUND_ACCEL = 60;
-const AIR_ACCEL = 35;
+/**
+ * Speed change per second, in cells/s². Starting is slower than stopping, and
+ * pushing against your own momentum turns fastest.
+ */
+const GROUND = { accel: 90, decel: 150, turn: 220 };
+/** Less grip in the air, but still enough to steer a jump. */
+const AIR = { accel: 65, decel: 30, turn: 110 };
 /** Peak of a held ground jump, in cells. */
 const JUMP_HEIGHT = 2.5;
 /** Height an air jump adds from the top of the first one, in cells. */
@@ -25,13 +36,13 @@ const FRAME_TIME = 1 / 60;
  * which lands v * FRAME_TIME / 2 short of the ideal v² / 2g, so that is added back.
  */
 const launchSpeed = (height) => {
-  const half = (GRAVITY * FRAME_TIME) / 2;
-  return half + Math.sqrt(half * half + 2 * GRAVITY * height);
+  const half = (RISE_GRAVITY * FRAME_TIME) / 2;
+  return half + Math.sqrt(half * half + 2 * RISE_GRAVITY * height);
 };
 const JUMP_SPEED = launchSpeed(JUMP_HEIGHT);
 const AIR_JUMP_SPEED = launchSpeed(AIR_JUMP_HEIGHT);
 /** Seconds after walking off a ledge during which a jump still counts. */
-const COYOTE_TIME = 0.1;
+const COYOTE_TIME = 0.15;
 /** Seconds a jump press is remembered before landing. */
 const JUMP_BUFFER = 0.1;
 
@@ -88,6 +99,18 @@ const approach = (value, target, maxDelta) =>
     : Math.max(value - maxDelta, target);
 
 const countDown = (value, dt) => Math.max(0, value - dt);
+
+/**
+ * @param {Player} player
+ * @param {number} moveX stick input, -1 to 1
+ * @returns {number} how fast horizontal speed may change this frame, in cells/s²
+ */
+function horizontalRate(player, moveX) {
+  const rates = player.grounded ? GROUND : AIR;
+  if (moveX === 0) return rates.decel;
+  if (player.vx !== 0 && Math.sign(moveX) !== Math.sign(player.vx)) return rates.turn;
+  return rates.accel;
+}
 
 export class Player {
   /**
@@ -164,11 +187,11 @@ export class Player {
       this.vx = this.facing * DODGE_SPEED;
       this.vy = 0;
     } else {
-      const accel = this.grounded ? GROUND_ACCEL : AIR_ACCEL;
       const speed = this.crouching ? CROUCH_SPEED : RUN_SPEED;
-      this.vx = reloading ? 0 : approach(this.vx, moveX * speed, accel * dt);
+      this.vx = reloading ? 0 : approach(this.vx, moveX * speed, horizontalRate(this, moveX) * dt);
       if (!reloading) this.updateJump(dt, pad);
-      this.vy = Math.min(this.vy + GRAVITY * dt, MAX_FALL_SPEED);
+      const gravity = this.vy < 0 ? RISE_GRAVITY : FALL_GRAVITY;
+      this.vy = Math.min(this.vy + gravity * dt, MAX_FALL_SPEED);
     }
 
     this.moveX(this.vx * dt, level);

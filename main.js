@@ -156,6 +156,25 @@ function renderInputReadout() {
     label.render(margin, margin + i * (label.size.height + 4));
   });
 }
+// Frames per second in the top-right corner, to check the game holds 60 on the console.
+const SHOW_FPS = false;
+/** Seconds the FPS is averaged over before the number updates. */
+const FPS_WINDOW = 0.5;
+const fpsLabel = new Label("", { color: Color.new(255, 255, 255, 128) });
+let fpsFrames = 0;
+let fpsTime = 0;
+
+function renderFps(dt) {
+  fpsFrames++;
+  fpsTime += dt;
+  if (fpsTime >= FPS_WINDOW) {
+    fpsLabel.text = `${Math.round(fpsFrames / fpsTime)} FPS`;
+    fpsFrames = 0;
+    fpsTime = 0;
+  }
+  fpsLabel.render(canvas.width - fpsLabel.size.width - margin, margin);
+}
+
 const frameTimer = Timer.new();
 let t = Timer.getTime(frameTimer);
 
@@ -237,5 +256,6 @@ function main_loop() {
     }
   }
 
+  if (SHOW_FPS) renderFps(dt);
   Screen.flip();
 }

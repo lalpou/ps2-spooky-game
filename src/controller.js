@@ -1,6 +1,12 @@
 // Stick has to be pushed at least this far down to count, so running with a
 // slightly tilted stick does not crouch.
 const DOWN_THRESHOLD = 0.6;
+/**
+ * Sideways tilt that already counts as full speed. PS2 sticks are imprecise, so a
+ * light push should run rather than walk; tilts between the deadzone and this
+ * ramp up from a standstill.
+ */
+const FULL_TILT = 0.5;
 
 export class Controller {
   constructor(pad, deadzone) {
@@ -47,8 +53,10 @@ export class Controller {
     if (this.pad.pressed(Pads.LEFT)) return -1;
     if (this.pad.pressed(Pads.RIGHT)) return 1;
     const x = this.pad.lx / 128;
-    if (Math.abs(x) < this.deadzone) return 0;
-    return Math.max(-1, Math.min(1, x));
+    const tilt = Math.abs(x);
+    if (tilt < this.deadzone) return 0;
+    const amount = Math.min(1, (tilt - this.deadzone) / (FULL_TILT - this.deadzone));
+    return Math.sign(x) * amount;
   }
 
   /** @returns {boolean} true while the D-pad or left stick is held down */
