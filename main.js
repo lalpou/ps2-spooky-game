@@ -8,6 +8,9 @@ import { Label } from "./src/ui/label.js";
 import { Composition } from "./src/ui/composition.js";
 import { Grid } from "./src/ui/grid.js";
 import { loadScores, saveScore } from "./src/scores.js";
+import { startLog, log, trace, nextFrame, logError } from "./src/debuglog.js";
+
+startLog();
 
 const canvas = Screen.getMode();
 
@@ -298,30 +301,44 @@ playNextSong();
 const frameTimer = Timer.new();
 let t = Timer.getTime(frameTimer);
 
+log("main loop starting");
 while (true) {
-  main_loop();
+  try {
+    main_loop();
+  } catch (e) {
+    logError(e);
+    throw e;
+  }
 }
 
 function main_loop() {
+  nextFrame();
   const frameStart = Timer.getTime(frameTimer);
+  trace("pads");
   timed("PADS", () => {
     for (const controller of controllers) controller.update();
   });
+  trace("music");
   const now = Timer.getTime(frameTimer);
   const dt = (now - t) / 1000000;
   t = now;
   timed("MUSIC", () => updateSoundtrack(dt));
 
   const state = gamestate.getState();
+  trace(`clear, screen ${state}`);
   Screen.clear(state === 1 ? GAME_BACKGROUND : undefined);
   const gameStateChanged = state !== lastState;
   lastState = state;
   if (gameStateChanged) frameEvents.push(`NEW SCREEN ${state}`);
   switch (state) {
     case 0:
+      trace("title update");
       titleScreen.update(dt);
+      trace("title render");
       titleScreen.render();
+      trace("menu update");
       menu.update(controllerOne.pad);
+      trace("menu render");
       menu.render();
       break;
     case 1:
@@ -399,10 +416,13 @@ function main_loop() {
       scoreboard.render();
       break;
     case 5: {
-      if (gameStateChanged)
+      if (gameStateChanged) {
+        trace(`character select: new, ${playerCount} players`);
         characterSelect = new CharacterSelect(
           PLAYER_COLORS.slice(0, playerCount),
         );
+      }
+      trace("character select: update");
       const result = characterSelect.update(
         dt,
         controllers.slice(0, playerCount),
@@ -414,6 +434,7 @@ function main_loop() {
       } else if (result === "back") {
         gamestate.setState(0);
       }
+      trace(`character select: update returned ${result}`);
       characterSelect.render();
       break;
     }
@@ -421,8 +442,10 @@ function main_loop() {
 
   if (SHOW_FPS) renderFps(dt);
   if (SHOW_SLOW_FRAMES) renderSlowFrames();
+  trace("flip");
   const flipStart = Timer.getTime(frameTimer);
   Screen.flip();
+  trace("flip done");
   const frameEnd = Timer.getTime(frameTimer);
   logFrame(state, frameEnd - frameStart, frameEnd - flipStart);
 }

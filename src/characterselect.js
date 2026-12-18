@@ -1,6 +1,7 @@
 import { Label } from "./ui/label.js";
 
 import { drawFrame } from "./sprite.js";
+import { trace } from "./debuglog.js";
 
 const FRAME_SIZE = 16;
 const IDLE_FPS = 6;
@@ -149,15 +150,18 @@ export class CharacterSelect {
     const size = FRAME_SIZE * PORTRAIT_SCALE;
     const top = height / 2 - size / 2 - 30;
 
+    trace("character select: render title");
     title.render((width - title.size.width) / 2, 50);
 
     CHARACTERS.forEach((character, c) => {
       const cx = (width * (c + 1)) / (CHARACTERS.length + 1);
       const x = Math.round(cx - size / 2);
       const frame = Math.floor(this.time * IDLE_FPS) % character.idle.frames;
+      trace(`character select: sprite ${character.name} frame ${frame} at ${x},${top} size ${size}`);
       drawFrame(character.idle, frame, x, top, size, size);
 
       const name = nameLabels[c];
+      trace(`character select: name ${character.name}`);
       name.render(cx - name.size.width / 2, top + size + 12);
 
       let tagY = top + size + 12 + name.size.height + TAG_GAP;
@@ -166,16 +170,19 @@ export class CharacterSelect {
         if (choice !== c) return;
         const color = this.playerColors[p];
         tag.text = this.ready[p] ? `P${p + 1} READY` : `P${p + 1}`;
+        trace(`character select: tag ${tag.text}`);
         tag.render(cx - tag.size.width / 2, tagY, color);
         tagY += tag.size.height + TAG_GAP;
         if (this.ready[p]) {
           const gap = OUTLINE_GAP + outlines * OUTLINE_SPACING;
+          trace(`character select: outline P${p + 1}`);
           outline(x - gap, top - gap, size + gap * 2, size + gap * 2, color);
           outlines++;
         }
       });
     });
 
+    trace("character select: render hint");
     hint.render((width - hint.size.width) / 2, height - 50);
   }
 }

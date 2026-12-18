@@ -1,3 +1,5 @@
+import { logScreenChange } from "./debuglog.js";
+
 export class GameState {
   constructor(initState = 0) {
     this.state = initState;
@@ -8,6 +10,7 @@ export class GameState {
   }
 
   setState(state) {
+    logScreenChange(this.state, state);
     this.state = state;
   }
 }
