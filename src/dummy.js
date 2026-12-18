@@ -9,7 +9,7 @@ const HIT_FLASH_TIME = 0.12;
 const SPRITE_SIZE = 1;
 const WIDTH = 0.75;
 const HEIGHT = 1;
-const MAX_HEALTH = 3;
+const MAX_HEALTH = 100;
 /** Seconds a dummy can't be hit again after a hit, so one snowball counts once. */
 const HIT_INVULNERABLE_TIME = 0.3;
 /** Cells on each side of a dummy kept clear on its row, so props on the ground don't shield it. */
@@ -34,10 +34,13 @@ export class Dummy {
     return this.health > 0;
   }
 
-  /** @returns {boolean} true if the hit landed */
-  hit() {
+  /**
+   * @param {number} damage health lost
+   * @returns {boolean} true if the hit landed
+   */
+  hit(damage) {
     if (this.invulnerableTime > 0 || !this.alive) return false;
-    this.health--;
+    this.health = Math.max(0, this.health - damage);
     this.invulnerableTime = HIT_INVULNERABLE_TIME;
     return true;
   }

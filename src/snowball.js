@@ -5,6 +5,8 @@ const GRAVITY = 20;
 // Keeps a long fall from moving more than a cell per step and passing through tiles.
 const MAX_FALL_SPEED = 25;
 const SIZE = 0.25;
+/** Health a hit takes, so five hits knock out a full-health player. */
+const DAMAGE = 10;
 const COLOR = Color.new(240, 240, 255, 128);
 // Splat: a ring that grows from the snowball's size where it hit something.
 const SPLAT_TIME = 0.2;
@@ -57,14 +59,17 @@ export class Snowball {
   /**
    * @param {number} dt seconds
    * @param {import("./level.js").Level} level
-   * @param {{x: number, y: number, w: number, h: number, hit: () => boolean}[]} targets
+   * @param {{x: number, y: number, w: number, h: number, hit: (damage: number) => boolean}[]} targets
    *   players and dummies
    */
   update(dt, level, targets) {
     this.vy = Math.min(this.vy + GRAVITY * dt, MAX_FALL_SPEED);
     this.x += this.vx * dt;
     this.y += this.vy * dt;
-    if (this.y >= level.height || level.overlapsSolid(this.x, this.y, this.w, this.h)) {
+    if (
+      this.y >= level.height ||
+      level.overlapsSolid(this.x, this.y, this.w, this.h)
+    ) {
       this.alive = false;
       return;
     }
@@ -73,7 +78,7 @@ export class Snowball {
       if (target === this.owner && !this.leftOwner) continue;
       if (!overlaps(this, target)) continue;
       // An invulnerable target is passed through rather than absorbing the snowball.
-      if (target.hit()) {
+      if (target.hit(DAMAGE)) {
         this.alive = false;
         this.hitTarget = target;
       }
@@ -136,7 +141,12 @@ export class Splash {
     for (const fleck of this.flecks) {
       // Full size for the first half of its life, then shrinking away.
       const size = fleck.size * Math.min(1, 2 * (1 - fleck.age / fleck.life));
-      const r = camera.toScreenRect(fleck.x - size / 2, fleck.y - size / 2, size, size);
+      const r = camera.toScreenRect(
+        fleck.x - size / 2,
+        fleck.y - size / 2,
+        size,
+        size,
+      );
       Draw.rect(r.x, r.y, Math.max(1, r.w), Math.max(1, r.h), fleck.color);
     }
   }
@@ -161,7 +171,8 @@ export class Splat {
   /** @param {import("./camera.js").Camera2D} camera */
   render(camera) {
     const progress = this.time / SPLAT_TIME;
-    const radius = (SIZE / 2 + (SPLAT_RADIUS - SIZE / 2) * progress) * camera.scale;
+    const radius =
+      (SIZE / 2 + (SPLAT_RADIUS - SIZE / 2) * progress) * camera.scale;
     const x = camera.toScreenX(this.x);
     const y = camera.toScreenY(this.y);
     Draw.circle(x, y, radius, COLOR, false);

@@ -1,11 +1,11 @@
 // In-game HUD: a panel per player in the top corners, player 1 left and player 2
 // mirrored on the right. Each has a zoomed-in portrait of their character framed
-// in their colour, their hearts, and below the hearts the rounds they have won as "2★".
+// in their colour, their health bar, and below the bar the rounds they have won as "2★".
 // Sizes are in screen pixels.
 
 import { MAX_HEALTH } from "./player.js";
 import { drawFramePart } from "./sprite.js";
-import { heart, FULL_HEART, LOST_HEART } from "./status.js";
+import { drawHealthBar } from "./status.js";
 import { Label } from "./ui/label.js";
 
 const MARGIN = 12;
@@ -19,14 +19,13 @@ const BORDER = 2;
 const BACKGROUND_DARKEN = 3;
 /** Knocked-out players' portraits are drawn this dark (128 would be unchanged). */
 const KNOCKED_OUT_TINT = Color.new(45, 45, 55, 128);
-/** Hearts at twice their 16px size. */
-const HEART_SIZE = 32;
-const HEART_GAP = 4;
-/** Between the portrait and the hearts. */
+const HEALTH_BAR_WIDTH = 104;
+const HEALTH_BAR_HEIGHT = 14;
+/** Between the portrait and the health bar. */
 const GAP = 8;
 const star = new Image("assets/pixel-platformer/collectibles/star.png");
 const STAR_SIZE = 16;
-/** Between the hearts and the wins row, and between the number and the star. */
+/** Between the health bar and the wins row, and between the number and the star. */
 const WINS_GAP = 4;
 const winsLabel = new Label("", { color: Color.new(255, 255, 255, 128) });
 
@@ -55,21 +54,14 @@ export function renderHud(players, wins) {
 
     renderPortrait(player, portraitX, top, fromRight);
 
-    for (let h = 0; h < MAX_HEALTH; h++) {
-      const offset = h * (HEART_SIZE + HEART_GAP);
-      const x = fromRight ? contentX - offset - HEART_SIZE : contentX + offset;
-      heart.color = h < player.health ? FULL_HEART : LOST_HEART;
-      heart.width = HEART_SIZE;
-      heart.height = HEART_SIZE;
-      heart.draw(x, top);
-    }
-    heart.color = FULL_HEART;
+    const barX = fromRight ? contentX - HEALTH_BAR_WIDTH : contentX;
+    drawHealthBar(barX, top, HEALTH_BAR_WIDTH, HEALTH_BAR_HEIGHT, player.health / MAX_HEALTH);
 
-    // The number then a star, lined up with the hearts' inner edge.
+    // The number then a star, lined up with the bar's inner edge.
     winsLabel.text = `${wins[i] ?? 0}`;
     const rowWidth = winsLabel.size.width + WINS_GAP + STAR_SIZE;
     const rowX = fromRight ? contentX - rowWidth : contentX;
-    const rowY = top + HEART_SIZE + WINS_GAP;
+    const rowY = top + HEALTH_BAR_HEIGHT + WINS_GAP * 2;
     winsLabel.render(rowX, rowY + (STAR_SIZE - winsLabel.size.height) / 2);
     star.width = STAR_SIZE;
     star.height = STAR_SIZE;

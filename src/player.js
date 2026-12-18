@@ -75,7 +75,7 @@ const DASH_BAR_FILL_COLOR = Color.new(140, 220, 255, 128);
  */
 const DODGE_END_VERTICAL_KEEP = 0.3;
 
-export const MAX_HEALTH = 3;
+export const MAX_HEALTH = 100;
 export const MAX_SNOWBALLS = 3;
 const THROW_COOLDOWN = 0.3;
 /** Seconds Square has to be held, crouched on the ground, to refill all snowballs. */
@@ -413,12 +413,13 @@ export class Player {
   }
 
   /**
-   * Takes one hit, unless still invulnerable from a dodge or the last hit.
+   * Takes a hit, unless still invulnerable from a dodge or the last hit.
+   * @param {number} damage health lost
    * @returns {boolean} true if the hit landed
    */
-  hit() {
+  hit(damage) {
     if (this.invulnerable || !this.alive) return false;
-    this.health--;
+    this.health = Math.max(0, this.health - damage);
     this.invulnerableTime = HIT_INVULNERABLE_TIME;
     this.flashTime = HIT_FLASH_TIME;
     return true;
