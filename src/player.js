@@ -41,6 +41,14 @@ const launchSpeed = (height) => {
 };
 const JUMP_SPEED = launchSpeed(JUMP_HEIGHT);
 const AIR_JUMP_SPEED = launchSpeed(AIR_JUMP_HEIGHT);
+/**
+ * Corner forgiveness, standing in for a rounded hitbox while keeping a flat
+ * bottom to stand on. Catching a ledge with only this much of the hitbox's
+ * bottom lifts the player onto it, in cells.
+ */
+const LEDGE_LIFT = 0.35;
+/** Clipping a ceiling corner with only this much of the head slides the player past it, in cells. */
+const HEAD_NUDGE = 0.3;
 /** Seconds after walking off a ledge during which a jump still counts. */
 const COYOTE_TIME = 0.15;
 /** Seconds a jump press is remembered before landing. */
@@ -317,10 +325,32 @@ export class Player {
     const edge = dx > 0 ? Math.floor(this.x + this.w - EPSILON) : Math.floor(this.x + EPSILON);
     for (let ty = top; ty <= bottom; ty++) {
       if (!level.isSolid(edge, ty)) continue;
+      const lift = this.y + this.h - ty;
+      if (lift <= LEDGE_LIFT && !level.overlapsSolid(this.x, this.y - lift, this.w, this.h)) {
+        this.y -= lift;
+        this.vy = Math.min(this.vy, 0);
+        return;
+      }
       this.x = dx > 0 ? edge - this.w : edge + 1;
       this.vx = 0;
       return;
     }
+  }
+
+  /**
+   * When only one side of the head clips a ceiling tile, and only by a little,
+   * slides sideways out from under it so the jump carries on.
+   * @returns {boolean} true if the player was nudged clear
+   */
+  nudgePastCorner(level, left, right, row) {
+    if (left === right) return false;
+    const leftHit = level.isSolid(left, row);
+    if (leftHit === level.isSolid(right, row)) return false;
+    const shift = leftHit ? left + 1 - this.x : right - (this.x + this.w);
+    if (Math.abs(shift) > HEAD_NUDGE) return false;
+    if (level.overlapsSolid(this.x + shift, this.y, this.w, this.h)) return false;
+    this.x += shift;
+    return true;
   }
 
   /** Moves vertically, landing on or bumping into the first solid row. */
@@ -331,6 +361,7 @@ export class Player {
     const left = Math.floor(this.x + EPSILON);
     const right = Math.floor(this.x + this.w - EPSILON);
     const edge = dy > 0 ? Math.floor(this.y + this.h - EPSILON) : Math.floor(this.y + EPSILON);
+    if (dy < 0 && this.nudgePastCorner(level, left, right, edge)) return;
     for (let tx = left; tx <= right; tx++) {
       if (!level.isSolid(tx, edge)) continue;
       if (dy > 0) {
