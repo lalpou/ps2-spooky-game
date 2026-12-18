@@ -10,8 +10,6 @@ const SPRITE_SIZE = 1;
 const WIDTH = 0.75;
 const HEIGHT = 1;
 const MAX_HEALTH = 100;
-/** Seconds a dummy can't be hit again after a hit, so one snowball counts once. */
-const HIT_INVULNERABLE_TIME = 0.3;
 /** Cells on each side of a dummy kept clear on its row, so props on the ground don't shield it. */
 const SIDE_CLEARANCE = 2;
 
@@ -27,7 +25,8 @@ export class Dummy {
     this.w = WIDTH;
     this.h = HEIGHT;
     this.health = MAX_HEALTH;
-    this.invulnerableTime = 0;
+    /** Seconds left of the white flash after being hit. */
+    this.flashTime = 0;
   }
 
   get alive() {
@@ -39,21 +38,20 @@ export class Dummy {
    * @returns {boolean} true if the hit landed
    */
   hit(damage) {
-    if (this.invulnerableTime > 0 || !this.alive) return false;
+    if (!this.alive) return false;
     this.health = Math.max(0, this.health - damage);
-    this.invulnerableTime = HIT_INVULNERABLE_TIME;
+    this.flashTime = HIT_FLASH_TIME;
     return true;
   }
 
   update(dt) {
-    this.invulnerableTime = Math.max(0, this.invulnerableTime - dt);
+    this.flashTime = Math.max(0, this.flashTime - dt);
   }
 
   /** @param {import("./camera.js").Camera2D} camera */
   render(camera) {
     const top = this.y + this.h - SPRITE_SIZE;
-    const flashing = this.invulnerableTime > HIT_INVULNERABLE_TIME - HIT_FLASH_TIME;
-    const image = flashing ? flashSprite : sprite;
+    const image = this.flashTime > 0 ? flashSprite : sprite;
     const r = camera.toScreenRect(this.x + this.w / 2 - SPRITE_SIZE / 2, top, SPRITE_SIZE, SPRITE_SIZE);
     image.width = r.w;
     image.height = r.h;

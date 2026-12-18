@@ -80,8 +80,6 @@ export const MAX_SNOWBALLS = 3;
 const THROW_COOLDOWN = 0.3;
 /** Seconds Square has to be held, crouched on the ground, to refill all snowballs. */
 const RELOAD_TIME = 1;
-/** Seconds the player can't be hit after taking a hit. */
-const HIT_INVULNERABLE_TIME = 1;
 /**
  * Snowballs leave from this far down the hitbox, as a fraction of its height.
  * From the middle, the default arc stays within the height of a target standing
@@ -97,7 +95,6 @@ const AIM_DOT_RADIUS = 0.06;
 const AIM_ARROW_TIP = 1.6;
 const AIM_ARROW_LENGTH = 0.3;
 const AIM_ARROW_WIDTH = 0.3;
-/** How fast the box blinks while invulnerable, in blinks per second. */
 /** Seconds a hit player is drawn as a solid white silhouette. */
 const HIT_FLASH_TIME = 0.12;
 const FLASH_COLOR = Color.new(255, 255, 255, 128);
@@ -290,10 +287,7 @@ export class Player {
       };
       this.dodgeTime = DODGE_TIME;
       this.dodgeCooldown = DODGE_COOLDOWN;
-      this.invulnerableTime = Math.max(
-        this.invulnerableTime,
-        DODGE_INVULNERABLE_TIME,
-      );
+      this.invulnerableTime = DODGE_INVULNERABLE_TIME;
     }
 
     if (this.dodgeTime > 0) {
@@ -413,14 +407,13 @@ export class Player {
   }
 
   /**
-   * Takes a hit, unless still invulnerable from a dodge or the last hit.
+   * Takes a hit, unless invulnerable from a dodge.
    * @param {number} damage health lost
    * @returns {boolean} true if the hit landed
    */
   hit(damage) {
     if (this.invulnerable || !this.alive) return false;
     this.health = Math.max(0, this.health - damage);
-    this.invulnerableTime = HIT_INVULNERABLE_TIME;
     this.flashTime = HIT_FLASH_TIME;
     return true;
   }
