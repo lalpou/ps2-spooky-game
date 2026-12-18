@@ -23,16 +23,13 @@ export class Controller {
   }
 
   /**
-   * Direction to throw in: the right stick, or the left stick while the right
-   * one is centered.
-   * @returns {{x: number, y: number} | null} unit vector, or null if both sticks are centered
+   * Direction to throw in, from the right stick.
+   * @returns {{x: number, y: number} | null} unit vector, or null while the right stick is centered
    */
   getAim() {
-    for (const stick of [this.getRightStick(), this.getLeftStick()]) {
-      const length = Math.hypot(stick.x, stick.y);
-      if (length > 0) return { x: stick.x / length, y: stick.y / length };
-    }
-    return null;
+    const stick = this.getRightStick();
+    const length = Math.hypot(stick.x, stick.y);
+    return length > 0 ? { x: stick.x / length, y: stick.y / length } : null;
   }
 
   readStick(rawX, rawY) {

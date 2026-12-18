@@ -65,8 +65,15 @@ const HIT_INVULNERABLE_TIME = 1;
  * on the same ground; from higher up it flies over their heads at mid range.
  */
 const THROW_HEIGHT = 0.5;
-/** Radians above horizontal for a throw with both sticks centered. */
+/** Radians above horizontal for a throw with the right stick centered. */
 const DEFAULT_THROW_ANGLE = (15 * Math.PI) / 180;
+// Aim indicator while the right stick is pushed: dots leading out from where the
+// snowball leaves, ending in an arrowhead. Distances and sizes are in cells.
+const AIM_DOTS = [0.55, 0.85, 1.15];
+const AIM_DOT_RADIUS = 0.06;
+const AIM_ARROW_TIP = 1.6;
+const AIM_ARROW_LENGTH = 0.3;
+const AIM_ARROW_WIDTH = 0.3;
 /** How fast the box blinks while invulnerable, in blinks per second. */
 const BLINK_RATE = 10;
 
@@ -112,6 +119,18 @@ function horizontalRate(player, moveX) {
   return rates.accel;
 }
 
+/**
+ * Players can't throw behind themselves. An aim pointing backwards is turned
+ * straight up, or straight down if it points down-and-back.
+ * @param {{x: number, y: number} | null} aim unit vector
+ * @param {1 | -1} facing
+ * @returns {{x: number, y: number} | null}
+ */
+function aimInFacing(aim, facing) {
+  if (!aim || aim.x * facing >= 0) return aim;
+  return { x: 0, y: aim.y > 0 ? 1 : -1 };
+}
+
 export class Player {
   /**
    * @param {number} x left edge in cells
@@ -142,6 +161,8 @@ export class Player {
     this.health = MAX_HEALTH;
     this.snowballs = MAX_SNOWBALLS;
     this.throwCooldown = 0;
+    /** @type {{x: number, y: number} | null} unit vector the right stick aims in, null while centered */
+    this.aim = null;
     this.reloadTime = 0;
     /** Seconds since the current animation started. */
     this.animationTime = 0;
@@ -176,6 +197,7 @@ export class Player {
 
     const moveX = reloading ? 0 : controller.getMoveX();
     if (moveX !== 0) this.facing = moveX > 0 ? 1 : -1;
+    this.aim = aimInFacing(controller.getAim(), this.facing);
 
     if (!reloading && pad.justPressed(Pads.L2) && this.dodgeCooldown === 0) {
       this.dodgeTime = DODGE_TIME;
@@ -209,7 +231,7 @@ export class Player {
     }
 
     if (pad.justPressed(Pads.R2)) {
-      const aim = controller.getAim() ?? {
+      const aim = this.aim ?? {
         x: this.facing * Math.cos(DEFAULT_THROW_ANGLE),
         y: -Math.sin(DEFAULT_THROW_ANGLE),
       };
@@ -266,7 +288,13 @@ export class Player {
     if (this.snowballs === 0 || this.throwCooldown > 0) return null;
     this.snowballs--;
     this.throwCooldown = THROW_COOLDOWN;
-    return new Snowball(this.x + this.w / 2, this.y + this.h * THROW_HEIGHT, aim, this);
+    const origin = this.throwOrigin();
+    return new Snowball(origin.x, origin.y, aim, this);
+  }
+
+  /** @returns {{x: number, y: number}} where snowballs leave from, in cells */
+  throwOrigin() {
+    return { x: this.x + this.w / 2, y: this.y + this.h * THROW_HEIGHT };
   }
 
   /**
@@ -334,6 +362,30 @@ export class Player {
       maxAmmo: MAX_SNOWBALLS,
     });
     if (this.reloadTime > 0) this.renderReload(camera, statusTop);
+    if (this.aim) this.renderAim(camera);
+  }
+
+  /**
+   * Dots and an arrowhead pointing where a throw would go, in the player's colour.
+   * @param {import("./camera.js").Camera2D} camera
+   */
+  renderAim(camera) {
+    const origin = this.throwOrigin();
+    const { x: dx, y: dy } = this.aim;
+    const at = (distance, side = 0) => ({
+      x: camera.toScreenX(origin.x + dx * distance - dy * side),
+      y: camera.toScreenY(origin.y + dy * distance + dx * side),
+    });
+    const radius = Math.max(1.5, AIM_DOT_RADIUS * camera.scale);
+    for (const distance of AIM_DOTS) {
+      const dot = at(distance);
+      Draw.circle(dot.x, dot.y, radius, this.color, true);
+    }
+    const tip = at(AIM_ARROW_TIP);
+    const back = AIM_ARROW_TIP - AIM_ARROW_LENGTH;
+    const left = at(back, AIM_ARROW_WIDTH / 2);
+    const right = at(back, -AIM_ARROW_WIDTH / 2);
+    Draw.triangle(tip.x, tip.y, left.x, left.y, right.x, right.y, this.color);
   }
 
   /**
