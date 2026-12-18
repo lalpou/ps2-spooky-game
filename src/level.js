@@ -1,11 +1,7 @@
 // A level drawn with tools/map-editor. The file format is described in
 // tools/map-editor/README.md. Cells are 1x1 world units, y grows downwards.
 
-<<<<<<< Updated upstream
-import { LOG_ENABLED, log } from "./debuglog.js";
-=======
-import { isLogging } from "./debuglog.js";
->>>>>>> Stashed changes
+import { isLogging, log } from "./debuglog.js";
 import { PICKUPS } from "./pickups.js";
 
 /** Keeps edges that exactly touch a tile from counting as overlapping it. */
@@ -394,7 +390,6 @@ export class Level {
 
     const screenW = camera.width | 0;
     const screenH = camera.height | 0;
-<<<<<<< Updated upstream
     const cx = camera.x;
     const cy = camera.y;
     const { scale, halfWidth, halfHeight } = camera;
@@ -403,7 +398,7 @@ export class Level {
     for (let c = 0; c <= this.width; c++) colX[c] = Math.round((c - cx) * scale + halfWidth);
     for (let r = 0; r <= this.height; r++) rowY[r] = Math.round((r - cy) * scale + halfHeight);
 
-    const stats = LOG_ENABLED ? { draws: 0, switches: 0, decorations: [], area: camera.visibleArea(), culls: [] } : null;
+    const stats = isLogging() ? { draws: 0, switches: 0, decorations: [], area: camera.visibleArea(), culls: [] } : null;
     // What the sheet image is set to, so a run of the same sprite or size skips the setters.
     let image = null;
     let setSprite = null;
@@ -421,13 +416,6 @@ export class Level {
     const floats = map ? map.floats : null;
     const count = tiles.length;
     for (let i = 0; i < count; i++) {
-=======
-    const stats = isLogging() ? { draws: 0, switches: 0, decorations: [], area: camera.visibleArea(), culls: [] } : null;
-    let lastImage = null;
-    for (let i = 0; i < this.tiles.length; i++) {
-      const tile = this.tiles[i];
-      const { x, y, w, h } = tile;
->>>>>>> Stashed changes
       // QuickJS on the PS2 gets some comparisons between two non-integer doubles wrong,
       // which culled on-screen decorations, so the test only compares whole screen pixels.
       let left, top, right, bottom;
